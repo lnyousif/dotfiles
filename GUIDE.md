@@ -32,11 +32,11 @@ repo root
 **Setup type** (`CHEZMOI_SETUP_TYPE`, asked once):
 
 | Setup         | `setups.development` | `setups.kids` | `features.work` |
-|---------------|:---:|:---:|:---:|
-| `basic`       |     |     |     |
-| `development` |  ✓  |     |     |
-| `work`        |  ✓  |     |  ✓  |
-| `kids`        |     |  ✓  |     |
+| ------------- | :------------------: | :-----------: | :-------------: |
+| `basic`       |                      |               |                 |
+| `development` |          ✓           |               |                 |
+| `work`        |          ✓           |               |        ✓        |
+| `kids`        |                      |       ✓       |                 |
 
 `setups.base` is always on.
 
@@ -46,15 +46,15 @@ repo root
 encryption ──► passman ──► hub, node, cloudflare (+ cfloc), k0shub, k0snode
 ```
 
-| Feature     | Env var                       | What it does |
-|-------------|-------------------------------|--------------|
-| encryption  | `CHEZMOI_ENCRYPTION`          | Decrypts the age key and enables `encrypted_*` files |
-| passman     | `CHEZMOI_PASS_MANAGER`        | Deploys the KeePassXC DB used for every secret below |
-| hub         | `CHEZMOI_NETWORK_HUB`         | Installs the homelab SSH private key (`~/.ssh/id_ed25519_homelab`) |
-| node        | `CHEZMOI_NETWORK_NODE`        | Adds the homelab public key to `~/.ssh/authorized_keys` |
-| k0shub      | `CHEZMOI_K0S_HUB`             | Installs the k0s SSH private key (`~/.ssh/id_ed25519_k0s`) |
-| k0snode     | `CHEZMOI_K0S_NODE`            | Adds the k0s public key to `authorized_keys` |
-| cloudflare  | `CHEZMOI_NETWORK_CLOUDFLARE`  | Deploys the DDNS scripts and their cron jobs (`CHEZMOI_NETWORK_CFLOC` picks the site) |
+| Feature    | Env var                      | What it does                                                                          |
+| ---------- | ---------------------------- | ------------------------------------------------------------------------------------- |
+| encryption | `CHEZMOI_ENCRYPTION`         | Decrypts the age key and enables `encrypted_*` files                                  |
+| passman    | `CHEZMOI_PASS_MANAGER`       | Deploys the KeePassXC DB used for every secret below                                  |
+| hub        | `CHEZMOI_NETWORK_HUB`        | Installs the homelab SSH private key (`~/.ssh/id_ed25519_homelab`)                    |
+| node       | `CHEZMOI_NETWORK_NODE`       | Adds the homelab public key to `~/.ssh/authorized_keys`                               |
+| k0shub     | `CHEZMOI_K0S_HUB`            | Installs the k0s SSH private key (`~/.ssh/id_ed25519_k0s`)                            |
+| k0snode    | `CHEZMOI_K0S_NODE`           | Adds the k0s public key to `authorized_keys`                                          |
+| cloudflare | `CHEZMOI_NETWORK_CLOUDFLARE` | Deploys the DDNS scripts and their cron jobs (`CHEZMOI_NETWORK_CFLOC` picks the site) |
 
 These are detected automatically, never asked:
 
@@ -78,12 +78,12 @@ chezmoi runs `.chezmoiscripts/<os>/` in this order:
 
 The folder prefixes therefore set the order:
 
-| Folder         | Runs | Purpose |
-|----------------|------|---------|
-| `00_before/`   | first | Repos, Homebrew, packages from `.chezmoidata` |
-| `10_setups/<setup>/` | with files | Per-setup config (e.g. VS Code extensions) |
-| `20_features/<feature>/` | by prefix | Per-feature scripts (age key decrypt, authorized_keys, cron) |
-| `30_after/`    | last  | Finalize (node apps, OS tweaks) |
+| Folder                   | Runs       | Purpose                                                      |
+| ------------------------ | ---------- | ------------------------------------------------------------ |
+| `00_before/`             | first      | Repos, Homebrew, packages from `.chezmoidata`                |
+| `10_setups/<setup>/`     | with files | Per-setup config (e.g. VS Code extensions)                   |
+| `20_features/<feature>/` | by prefix  | Per-feature scripts (age key decrypt, authorized_keys, cron) |
+| `30_after/`              | last       | Finalize (node apps, OS tweaks)                              |
 
 `.chezmoiignore` skips `10_setups/<x>` and `20_features/<x>` folders whose flag is false.
 To add behaviour for a feature, drop a script into its folder; no wiring is needed.
@@ -119,6 +119,7 @@ Every shell type loads one environment file, `~/.config/shell/env.sh` (`home/dot
   6. System paths
 
   Directories that don't exist are skipped.
+
 - **Editor:** the first available of `micro`, `nano`, `vi`. Git has no `core.editor`, so it uses the same one.
 - **Per-machine additions:** put them in `~/.config/shell/env.local.sh`, which chezmoi doesn't manage.
 - **micro on Linux:** if no package manager provided it (no sudo, or a distro without the package), it's installed into `~/.local/bin` with the official installer.
@@ -154,17 +155,6 @@ KEEPASSXC_PASSPHRASE ──► my_chezmoi_keepassxc.sh ──► keepassxc-cli
 - So `chezmoi apply` never fails just because the vault is locked.
 
 Follow the same pattern for new secrets; see `private_dot_ssh/*.tmpl`.
-
-### Secrets currently in the database
-
-| Entry | Used by |
-|-------|---------|
-| `Keys/chezmoi-github` → `encrypted_ed25519` | `~/.ssh/id_ed25519` |
-| `Keys/chezmoi-homelab-hub` → `encrypted_id_ed25519_homelab` | `~/.ssh/id_ed25519_homelab` (hub) |
-| `Keys/chezmoi-homelab-node` → `encrypted_id_ed25519_homelab.pub` | `authorized_keys` (node) |
-| `Keys/chezmoi-homelab-k0s-hub` → `encrypted_id_ed25519_homelab_k0s` | `~/.ssh/id_ed25519_k0s` (k0shub) |
-| `Keys/chezmoi-homelab-k0s-pub` → `encrypted_id_ed25519_homelab_k0s.pub` | `authorized_keys` (k0snode) |
-| `Cloudflare/*`, `Cloudflare/record_name_<loc>`, `Cloudflare/sitename_<loc>` | DDNS scripts |
 
 ## 6. Common tasks
 
@@ -226,14 +216,14 @@ The install script re-runs on the next apply because its rendered content change
 
 ## 7. Troubleshooting
 
-| Symptom | Cause / fix |
-|---------|-------------|
+| Symptom                                      | Cause / fix                                                                                                                                                                                                                                                                            |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `error calling keepassxc: ... exit status 1` | Wrong or empty `KEEPASSXC_PASSPHRASE`, missing `~/.keepassxc/keypass.keyx`, or the entry doesn't exist. chezmoi hides the reason; run the command it prints yourself, e.g. `my_chezmoi_keepassxc.sh show -k ~/.keepassxc/keypass.keyx ~/.keepassxc/chezmoi.kdbx Cloudflare/auth_email` |
-| `age: no identity matched` / decrypt fails | `~/.config/chezmoi/key.txt` missing or wrong. Delete it and re-run `chezmoi apply` with `AGE_PASSPHRASE` set |
-| A setting in `~/.gitconfig` disappears | Something ran `git config --global`. That file is managed by `dot_gitconfig.tmpl`; put the setting there, or in `~/.gitconfig_local` (unmanaged, already included) |
-| Command not found right after install | The installing shell can't pick up new PATH entries: run `exec $SHELL` or open a new terminal. If it's still missing, check `echo $PATH` contains `~/.local/bin` and that `~/.config/shell/env.sh` exists (`chezmoi apply`) |
-| Changed a script but it didn't run | `run_once_` scripts don't re-run; `chezmoi state delete-bucket --bucket=scriptState` resets them |
-| See what would change | `chezmoi diff`, or `chezmoi execute-template < file.tmpl` to render one template |
+| `age: no identity matched` / decrypt fails   | `~/.config/chezmoi/key.txt` missing or wrong. Delete it and re-run `chezmoi apply` with `AGE_PASSPHRASE` set                                                                                                                                                                           |
+| A setting in `~/.gitconfig` disappears       | Something ran `git config --global`. That file is managed by `dot_gitconfig.tmpl`; put the setting there, or in `~/.gitconfig_local` (unmanaged, already included)                                                                                                                     |
+| Command not found right after install        | The installing shell can't pick up new PATH entries: run `exec $SHELL` or open a new terminal. If it's still missing, check `echo $PATH` contains `~/.local/bin` and that `~/.config/shell/env.sh` exists (`chezmoi apply`)                                                            |
+| Changed a script but it didn't run           | `run_once_` scripts don't re-run; `chezmoi state delete-bucket --bucket=scriptState` resets them                                                                                                                                                                                       |
+| See what would change                        | `chezmoi diff`, or `chezmoi execute-template < file.tmpl` to render one template                                                                                                                                                                                                       |
 
 ## 8. Checks
 

@@ -9,18 +9,20 @@ This repository contains personal dotfiles and configuration files, managed usin
 - 🐳 **DevContainers** (VS Code Remote Containers)
 
 > 📖 **How it works** (machine profiles, script order, secrets, adding/rotating keys,
-> troubleshooting): see [docs/GUIDE.md](docs/GUIDE.md).
+> troubleshooting): see [GUIDE.md](GUIDE.md).
 
 ## Quick Start
 
 ### 🚀 One-Line Install
 
 #### macOS & Linux
+
 ```bash
 sh -c "$(curl -fsLS get.chezmoi.io/lb)" -- init --apply lnyousif
 ```
 
 #### Windows (PowerShell as Administrator)
+
 ```powershell
 $ScriptFromGitHub = Invoke-WebRequest https://raw.githubusercontent.com/lnyousif/dotfiles/refs/heads/main/home/win-install.ps1
 Invoke-Expression $($ScriptFromGitHub.Content)
@@ -36,6 +38,7 @@ Invoke-Expression $($ScriptFromGitHub.Content)
 ```
 
 This installs:
+
 - Homebrew (if not present)
 - Chezmoi
 - Base tools and configurations
@@ -51,6 +54,7 @@ This installs:
 ```
 
 Supports:
+
 - Debian/Ubuntu (apt)
 - Fedora (dnf)
 - Arch Linux (pacman)
@@ -67,6 +71,7 @@ Invoke-Expression $($ScriptFromGitHub.Content)
 ```
 
 Features:
+
 - Winget package manager setup
 - PowerShell profile configuration
 - Windows Terminal settings
@@ -95,13 +100,12 @@ Add to your project's `.devcontainer/devcontainer.json`:
 }
 ```
 
-
-
 ## Features
 
 ### 🛠️ Tools & Software
 
 **Base Setup (All Platforms)**
+
 - Shell: Bash/Zsh with [Starship](https://starship.rs/) prompt
 - Editor: [Micro](https://micro-editor.github.io/)
 - Terminal Multiplexer: [Tmux](https://github.com/tmux/tmux)
@@ -109,6 +113,7 @@ Add to your project's `.devcontainer/devcontainer.json`:
 - Security: Age encryption support
 
 **Development Setup**
+
 - Containers: Podman with compose
 - Code Quality: Pre-commit, Commitizen
 - AI Assistants: GitHub Copilot, Gemini CLI
@@ -124,8 +129,6 @@ During setup, choose from:
 - **Platform Detection**: Automatic for Codespaces/DevContainers
 
 See the Environment Variables section below for pre-configuration options.
-
-
 
 ## Environment Variables
 
@@ -155,27 +158,32 @@ Boolean flags must be exactly `true` or `false`; unset ones are prompted for.
 ## Common Tasks
 
 ### Update Dotfiles
+
 ```bash
 chezmoi update
 ```
 
 ### Apply Changes
+
 ```bash
 chezmoi apply
 ```
 
 ### Edit Configuration
+
 ```bash
 chezmoi edit ~/.bashrc
 chezmoi apply
 ```
 
 ### View Differences
+
 ```bash
 chezmoi diff
 ```
 
 ### Add New File
+
 ```bash
 chezmoi add ~/.config/newfile
 ```
@@ -215,6 +223,7 @@ This dotfile setup is designed to be forked and customized:
 ### Custom Aliases
 
 Defined in `home/dot_myscripts/_aliases`:
+
 - `ll`, `la`, `l` - List views
 - `h` / `hs` - Search shell / session history (fzf)
 - `fp` - fzf with a bat preview
@@ -233,6 +242,7 @@ Functions (`_functions`, `_extra`): `cb <file>` copies a file to the clipboard,
 ### Starship Prompt
 
 Intelligent prompt showing:
+
 - Current directory
 - Git status
 - Programming language versions

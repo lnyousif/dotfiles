@@ -9,11 +9,16 @@ win-install.ps1
 {{ if eq .features.encryption false }}
 .keepassxc/**
 .ssh/**
+Repos/local-dev/**
 {{ end }}
 
 {{ if eq .features.work true }}
 .keepassxc/**
 .ssh/**
+{{ end }}
+
+{{ if eq .setups.development false }}
+Repos/local-dev/**
 {{ end }}
 
 
