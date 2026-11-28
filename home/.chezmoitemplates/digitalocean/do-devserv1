@@ -1,0 +1,3 @@
+{{- if and  .setups.development (env "KEEPASSXC_PASSPHRASE") -}}
+{{- keepassxcAttachment "Keys/chezmoi-digitalocean" "encrypted_do_devserv1" | decrypt -}}
+{{- end -}}

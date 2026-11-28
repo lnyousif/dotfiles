@@ -1,0 +1,3 @@
+{{- if and  .setups.development (env "KEEPASSXC_PASSPHRASE") -}}
+{{- keepassxcAttachment "Development/groma-ideas-local" "encrypted_ideas_local.kdbx" | decrypt -}}
+{{- end -}}
