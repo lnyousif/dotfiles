@@ -1,0 +1,9 @@
+{{- /* Prefer the key from KeePassXC so rotations reach every machine; */ -}}
+{{- /* fall back to the existing file when KeePassXC isn't unlocked.  */ -}}
+{{- $key := includeTemplate "groma/ideas_local" . -}}
+{{- $targetFile := joinPath .chezmoi.homeDir "Repos" "local-dev" "ideas-secrets" "ideas-local.kdbx" -}}
+{{- if $key -}}
+{{-   $key -}}
+{{- else if stat $targetFile -}}
+{{-   include $targetFile -}}
+{{- end -}}

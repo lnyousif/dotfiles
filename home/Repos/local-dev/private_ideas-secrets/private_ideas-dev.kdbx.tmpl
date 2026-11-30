@@ -1,7 +1,7 @@
 {{- /* Prefer the key from KeePassXC so rotations reach every machine; */ -}}
 {{- /* fall back to the existing file when KeePassXC isn't unlocked.  */ -}}
-{{- $key := includeTemplate "digitalocean/do-devserv1" . -}}
-{{- $targetFile := joinPath .chezmoi.homeDir ".ssh" "do-devserv1" -}}
+{{- $key := includeTemplate "groma/ideas_dev" . -}}
+{{- $targetFile := joinPath .chezmoi.homeDir "Repos" "local-dev" "ideas-secrets" "ideas-dev.kdbx" -}}
 {{- if $key -}}
 {{-   $key -}}
 {{- else if stat $targetFile -}}
