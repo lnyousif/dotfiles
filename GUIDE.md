@@ -61,12 +61,26 @@ These are detected automatically, never asked:
 - **Codespace, devcontainer, Vagrant:** sets `codespace`, `ephemeral` and `headless`.
 - **Encryption** is off in those environments.
 
-Env vars must be exactly `true` or `false`. Any other value, or unset, triggers the prompt.
+Env vars must be exactly `true` or `false`. An invalid value stops initialization
+with an error; an unset value triggers the prompt.
 
 **Changing a profile later:**
 
 1. Edit `~/.config/chezmoi/chezmoi.toml`, or run `chezmoi init` again with the env vars set.
 2. Run `chezmoi apply`.
+
+Every `chezmoi apply` (and `chezmoi update`) runs a preflight first. It prints all
+setup and feature flags and rejects inconsistent profile values before mutating
+setup scripts run. On non-interactive Unix applies, an enabled encryption feature
+also requires either an existing age key or `AGE_PASSPHRASE`. A missing
+`KEEPASSXC_PASSPHRASE` is reported as a warning because existing secret files are
+intentionally preserved.
+
+To print the stored machine profile without applying:
+
+```bash
+chezmoi data
+```
 
 ## 3. Script order
 

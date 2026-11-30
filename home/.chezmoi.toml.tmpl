@@ -56,12 +56,18 @@
 
       {{- if env "CHEZMOI_SETUP_TYPE" -}}
         {{- $setuptype = env "CHEZMOI_SETUP_TYPE" -}}
+        {{- if not (has $setuptype (list "basic" "kids" "development" "work")) -}}
+          {{- fail (printf "CHEZMOI_SETUP_TYPE must be one of basic, kids, development, or work (got %q)" $setuptype) -}}
+        {{- end -}}
       {{- else -}}
         {{- $setuptype = promptChoiceOnce . "setuptype" "What type of setup are you choosing " (list "basic" "kids" "development" "work") "basic" -}}
       {{- end -}}
 
       {{- if env "CHEZMOI_USER_TYPE" -}}
         {{- $superuser = env "CHEZMOI_USER_TYPE" -}}
+        {{- if not (has $superuser (list "normal" "sudo")) -}}
+          {{- fail (printf "CHEZMOI_USER_TYPE must be normal or sudo (got %q)" $superuser) -}}
+        {{- end -}}
       {{- else -}}
         {{- $superuser = promptChoiceOnce . "superuser" "What type of user are you" (list "normal" "sudo") "sudo" -}}
         {{- if ne $superuser "sudo" -}}
@@ -91,7 +97,11 @@
           # Prompt for enabling encryption with a default value of true
 
           {{- if env "CHEZMOI_ENCRYPTION" -}}
-            {{- $encryption = eq (env "CHEZMOI_ENCRYPTION" | lower) "true" -}}
+            {{- $value := env "CHEZMOI_ENCRYPTION" | lower -}}
+            {{- if not (has $value (list "true" "false")) -}}
+              {{- fail (printf "CHEZMOI_ENCRYPTION must be exactly true or false (got %q)" (env "CHEZMOI_ENCRYPTION")) -}}
+            {{- end -}}
+            {{- $encryption = eq $value "true" -}}
           {{- else -}}
             {{- $encryption = promptBoolOnce . "features.encryption" "Should I setup Encryption Decryption  (true/false)" true -}}
           {{- end -}}
@@ -100,7 +110,11 @@
           # If encryption are enabled, prompt for the seting up password manager database path
           {{- if $encryption -}}
             {{- if env "CHEZMOI_PASS_MANAGER" -}}
-              {{- $passman = eq (env "CHEZMOI_PASS_MANAGER" | lower) "true" -}}
+              {{- $value := env "CHEZMOI_PASS_MANAGER" | lower -}}
+              {{- if not (has $value (list "true" "false")) -}}
+                {{- fail (printf "CHEZMOI_PASS_MANAGER must be exactly true or false (got %q)" (env "CHEZMOI_PASS_MANAGER")) -}}
+              {{- end -}}
+              {{- $passman = eq $value "true" -}}
             {{- else -}}
               {{- $passman = promptBoolOnce . "features.passman" "Should I setup a Password Manager  (true/false)" true -}}
             {{- end -}}
@@ -110,19 +124,31 @@
           {{- if and $encryption $passman -}}
 
             {{- if env "CHEZMOI_NETWORK_HUB" -}}
-              {{- $hub = eq (env "CHEZMOI_NETWORK_HUB" | lower) "true" -}}
+              {{- $value := env "CHEZMOI_NETWORK_HUB" | lower -}}
+              {{- if not (has $value (list "true" "false")) -}}
+                {{- fail (printf "CHEZMOI_NETWORK_HUB must be exactly true or false (got %q)" (env "CHEZMOI_NETWORK_HUB")) -}}
+              {{- end -}}
+              {{- $hub = eq $value "true" -}}
             {{- else -}}
               {{- $hub = promptBoolOnce . "features.hub" "Should I setup this as a network hub to access other machines  (true/false)" false -}}
             {{- end -}}
 
             {{- if env "CHEZMOI_NETWORK_NODE" -}}
-              {{- $node = eq (env "CHEZMOI_NETWORK_NODE" | lower) "true" -}}
+              {{- $value := env "CHEZMOI_NETWORK_NODE" | lower -}}
+              {{- if not (has $value (list "true" "false")) -}}
+                {{- fail (printf "CHEZMOI_NETWORK_NODE must be exactly true or false (got %q)" (env "CHEZMOI_NETWORK_NODE")) -}}
+              {{- end -}}
+              {{- $node = eq $value "true" -}}
             {{- else -}}
               {{- $node = promptBoolOnce . "features.node" "Should I setup this as a node that can be accessed using ssh  (true/false)" true -}}
             {{- end -}}
 
             {{- if env "CHEZMOI_NETWORK_CLOUDFLARE" -}}
-              {{- $cloudflare = eq (env "CHEZMOI_NETWORK_CLOUDFLARE" | lower) "true" -}}
+              {{- $value := env "CHEZMOI_NETWORK_CLOUDFLARE" | lower -}}
+              {{- if not (has $value (list "true" "false")) -}}
+                {{- fail (printf "CHEZMOI_NETWORK_CLOUDFLARE must be exactly true or false (got %q)" (env "CHEZMOI_NETWORK_CLOUDFLARE")) -}}
+              {{- end -}}
+              {{- $cloudflare = eq $value "true" -}}
             {{- else -}}
               {{- $cloudflare = promptBoolOnce . "features.cloudflare" "Should I setup this as a cloudflare dns updater (true/false)" false -}}
             {{- end -}}
@@ -130,19 +156,30 @@
             {{- if $cloudflare -}}
               {{- if env "CHEZMOI_NETWORK_CFLOC" -}}
                 {{- $cfloc = env "CHEZMOI_NETWORK_CFLOC" -}}
+                {{- if not (has $cfloc (list "sd" "ag" "rm" "bk")) -}}
+                  {{- fail (printf "CHEZMOI_NETWORK_CFLOC must be one of sd, ag, rm, or bk (got %q)" $cfloc) -}}
+                {{- end -}}
               {{- else -}}
                 {{- $cfloc = promptChoiceOnce . "cf_loc" "What cfloc you are choosing " (list "sd" "ag" "rm" "bk") "ag" -}}
               {{- end -}}
             {{- end -}}
 
             {{- if env "CHEZMOI_K0S_HUB" -}}
-              {{- $k0shub = eq (env "CHEZMOI_K0S_HUB" | lower) "true" -}}
+              {{- $value := env "CHEZMOI_K0S_HUB" | lower -}}
+              {{- if not (has $value (list "true" "false")) -}}
+                {{- fail (printf "CHEZMOI_K0S_HUB must be exactly true or false (got %q)" (env "CHEZMOI_K0S_HUB")) -}}
+              {{- end -}}
+              {{- $k0shub = eq $value "true" -}}
             {{- else -}}
               {{- $k0shub = promptBoolOnce . "features.k0shub" "Should I setup this as a k0s hub to access my k0s homelab  (true/false)" false -}}
             {{- end -}}
 
             {{- if env "CHEZMOI_K0S_NODE" -}}
-              {{- $k0snode = eq (env "CHEZMOI_K0S_NODE" | lower) "true" -}}
+              {{- $value := env "CHEZMOI_K0S_NODE" | lower -}}
+              {{- if not (has $value (list "true" "false")) -}}
+                {{- fail (printf "CHEZMOI_K0S_NODE must be exactly true or false (got %q)" (env "CHEZMOI_K0S_NODE")) -}}
+              {{- end -}}
+              {{- $k0snode = eq $value "true" -}}
             {{- else -}}
               {{- $k0snode = promptBoolOnce . "features.k0snode" "Should I setup this as a k0s node that can be accessed using ssh from the k0s hub  (true/false)" false -}}
             {{- end -}}

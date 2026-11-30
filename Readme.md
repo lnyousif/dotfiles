@@ -154,6 +154,8 @@ export KEEPASSXC_PASSPHRASE='…'          # unlocks the KeePassXC database
 ```
 
 Boolean flags must be exactly `true` or `false`; unset ones are prompted for.
+Invalid values stop `chezmoi init` with the expected values instead of silently
+changing the selected profile.
 
 ## Common Tasks
 
@@ -167,6 +169,16 @@ chezmoi update
 
 ```bash
 chezmoi apply
+```
+
+Every apply (including the apply phase of `chezmoi update`) prints the active
+setups and features first. Invalid profile values stop the command before setup
+scripts make changes.
+
+To inspect the stored profile without applying:
+
+```bash
+chezmoi data
 ```
 
 ### Edit Configuration
