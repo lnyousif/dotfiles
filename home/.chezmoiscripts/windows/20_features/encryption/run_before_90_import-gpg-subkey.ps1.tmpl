@@ -1,0 +1,7 @@
+{{- $id := default "" (get . "machineID") -}}
+{{- if and .setups.development .features.encryption (not .features.codespace) (not .features.ephemeral) (not (empty $id)) -}}
+$ErrorActionPreference = "Stop"
+$script = Join-Path '{{ .chezmoi.sourceDir | replace "'" "''" }}' '../scripts/gpg-machines.ps1'
+& $script setup-machine --machine {{ $id | quote }}
+if ($LASTEXITCODE -ne 0) { throw "GPG subkey import failed" }
+{{- end }}

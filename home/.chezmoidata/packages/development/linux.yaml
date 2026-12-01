@@ -2,6 +2,9 @@ packages:
   development:
     linux:
       brews:
+        - gnupg
+        - python
+        - jq
         - podman
         - podman-compose
         - act
@@ -9,6 +12,8 @@ packages:
         - visual-studio-code
       apt:
         - chromium
+        - gnupg
+        - jq
         - kubectl
         - kubernetes-client
         - podman-tui

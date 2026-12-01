@@ -6,6 +6,12 @@ mac-install.sh
 win-install.ps1
 
 
+{{ if eq .chezmoi.os "windows" }}
+.myscripts/bin/my_chezmoi_keepassxc.sh
+{{ else }}
+.myscripts/bin/my_chezmoi_keepassxc.cmd
+{{ end }}
+
 {{ if eq .features.encryption false }}
 .keepassxc/**
 .ssh/**
@@ -32,7 +38,6 @@ Repos/local-dev/**
 {{ if eq .chezmoi.os "windows" }}
 .chezmoiscripts/linux/**
 .chezmoiscripts/darwin/**
-.myscripts/**
 {{ else }}
 AppData/**
 {{ end }}

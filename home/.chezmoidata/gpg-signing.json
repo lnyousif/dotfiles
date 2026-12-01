@@ -1,0 +1,11 @@
+{
+  "gpgSigning": {
+    "primaryFingerprint": "96542D333CC8D6463802D10524041640F66EDE16",
+    "machines": {
+      "laith-macbookair": {
+        "os": "linux",
+        "fingerprint": "F1FCDD16097AA3B0E58E69A3774A6B830B15A2BB"
+      }
+    }
+  }
+}

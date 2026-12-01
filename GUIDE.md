@@ -10,7 +10,6 @@ repo root
 ├── .chezmoiroot            -> "home": chezmoi's source directory is home/
 ├── bootstrap.sh            # Codespaces/devcontainers entry point (sources pre-init.sh)
 ├── pre-init.sh             # Default CHEZMOI_* answers for unattended installs
-├── scripts/lint-templates.sh  # Renders templates and ShellChecks them (used by CI)
 └── home/
     ├── .chezmoi.toml.tmpl  # Asks the questions, writes ~/.config/chezmoi/chezmoi.toml
     ├── .chezmoiignore      # Drops files/scripts for disabled OSes, setups and features
@@ -146,7 +145,7 @@ AGE_PASSPHRASE ──► key.txt.age ──► ~/.config/chezmoi/key.txt   (age 
                                          ▼ decrypts encrypted_* files
                          ~/.keepassxc/chezmoi.kdbx + keypass.keyx
                                          │
-KEEPASSXC_PASSPHRASE ──► my_chezmoi_keepassxc.sh ──► keepassxc-cli
+KEEPASSXC_PASSPHRASE ──► my_chezmoi_keepassxc.sh/cmd ──► keepassxc-cli
                                          │
                                          ▼ keepassxc / keepassxcAttachment
                      SSH keys, Cloudflare credentials, other tokens
@@ -158,7 +157,7 @@ KEEPASSXC_PASSPHRASE ──► my_chezmoi_keepassxc.sh ──► keepassxc-cli
    - The file is never committed.
 2. **KeePassXC database.** `dot_keepassxc/encrypted_*` are age-encrypted. chezmoi decrypts them into `~/.keepassxc/`.
 3. **Lookups.**
-   - The `[keepassxc]` config points chezmoi at `my_chezmoi_keepassxc.sh`, which pipes `KEEPASSXC_PASSPHRASE` into `keepassxc-cli`.
+   - The `[keepassxc]` config points chezmoi at `my_chezmoi_keepassxc.sh` on Unix or `my_chezmoi_keepassxc.cmd` on Windows, which pipe `KEEPASSXC_PASSPHRASE` into `keepassxc-cli`.
    - Templates read entries with `keepassxc "Group/Entry"` (fields) or `keepassxcAttachment "Group/Entry" "file"` (attachments).
 4. **Double encryption for keys.** SSH key attachments are themselves age-encrypted, hence `... | decrypt`. A leaked DB export alone doesn't expose them.
 
@@ -232,15 +231,9 @@ The install script re-runs on the next apply because its rendered content change
 
 | Symptom                                      | Cause / fix                                                                                                                                                                                                                                                                            |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `error calling keepassxc: ... exit status 1` | Wrong or empty `KEEPASSXC_PASSPHRASE`, missing `~/.keepassxc/keypass.keyx`, or the entry doesn't exist. chezmoi hides the reason; run the command it prints yourself, e.g. `my_chezmoi_keepassxc.sh show -k ~/.keepassxc/keypass.keyx ~/.keepassxc/chezmoi.kdbx Cloudflare/auth_email` |
+| `error calling keepassxc: ... exit status 1` | Wrong or empty `KEEPASSXC_PASSPHRASE`, missing `~/.keepassxc/keypass.keyx`, or the entry doesn't exist. Run the equivalent wrapper yourself: `my_chezmoi_keepassxc.sh` on Unix or `my_chezmoi_keepassxc.cmd` on Windows. |
 | `age: no identity matched` / decrypt fails   | `~/.config/chezmoi/key.txt` missing or wrong. Delete it and re-run `chezmoi apply` with `AGE_PASSPHRASE` set                                                                                                                                                                           |
 | A setting in `~/.gitconfig` disappears       | Something ran `git config --global`. That file is managed by `dot_gitconfig.tmpl`; put the setting there, or in `~/.gitconfig_local` (unmanaged, already included)                                                                                                                     |
 | Command not found right after install        | The installing shell can't pick up new PATH entries: run `exec $SHELL` or open a new terminal. If it's still missing, check `echo $PATH` contains `~/.local/bin` and that `~/.config/shell/env.sh` exists (`chezmoi apply`)                                                            |
 | Changed a script but it didn't run           | `run_once_` scripts don't re-run; `chezmoi state delete-bucket --bucket=scriptState` resets them                                                                                                                                                                                       |
 | See what would change                        | `chezmoi diff`, or `chezmoi execute-template < file.tmpl` to render one template                                                                                                                                                                                                       |
-
-## 8. Checks
-
-- `pre-commit` runs commitizen, file hygiene and ShellCheck on plain `.sh` files.
-- `scripts/lint-templates.sh` renders every script template and the shell rc files with secrets disabled, then ShellChecks the output.
-- CI (`.github/workflows/lint.yml`) runs both on every push.

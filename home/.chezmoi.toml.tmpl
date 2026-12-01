@@ -190,6 +190,23 @@
 {{- end -}}
 
 
+# Stable enrollment label, independent of later hostname changes.
+{{- $machineID := "" -}}
+{{- if and $development $encryption (not $ephemeral) -}}
+  {{- if env "CHEZMOI_MACHINE_ID" -}}
+    {{- $machineID = env "CHEZMOI_MACHINE_ID" -}}
+  {{- else -}}
+    {{- $suggestedID := regexReplaceAll "[^a-z0-9-]" (.chezmoi.hostname | lower) "-" | trunc 63 | trimAll "-" -}}
+    {{- $machineID = promptStringOnce . "machineID" "Stable GPG machine ID (confirm or edit hostname)" $suggestedID -}}
+  {{- end -}}
+  {{- if has $machineID (list "primary" "public" "revocation") -}}
+    {{- fail "This machine ID is reserved for GPG backup files" -}}
+  {{- end -}}
+  {{- if and $machineID (not (regexMatch "^[a-z0-9][a-z0-9-]{0,62}$" $machineID)) -}}
+    {{- fail "Machine ID must be 1-63 lowercase letters, digits, or hyphens, starting with a letter or digit" -}}
+  {{- end -}}
+{{- end -}}
+
 # Determine the operating system ID
 {{- $osid := .chezmoi.os -}}
 {{- if hasKey .chezmoi.osRelease "id" -}}
@@ -211,6 +228,7 @@ encryption = "age"
 
 # Define data section with user and machine-specific values
 [data]
+    machineID = {{ $machineID | quote }}
     email = "{{ $email }}"                                            # User email
     name = "{{ $name }}"                                              # User name
     osid = "{{ $osid }}"                                              # Operating system ID
@@ -245,7 +263,11 @@ encryption = "age"
 
 # Define KeepassXC settings
 [keepassxc]
+    {{- if eq .chezmoi.os "windows" }}
+    command = "my_chezmoi_keepassxc.cmd"
+    {{- else }}
     command = "my_chezmoi_keepassxc.sh"
+    {{- end }}
     database = "{{ .chezmoi.destDir }}/.keepassxc/chezmoi.kdbx"          # KeepassXC database path
     args = ["-k", "{{ .chezmoi.destDir }}/.keepassxc/keypass.keyx"]      # KeepassXC arguments
     prompt = false

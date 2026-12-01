@@ -2,8 +2,10 @@ packages:
   development:
     darwin:
       brews:
+        - python
         - git-lfs
         - gnupg
+        - jq
         - nvm
         - node
         - pnpm

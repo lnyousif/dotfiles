@@ -1,0 +1,13 @@
+{{- $machineID := default "" (get . "machineID") -}}
+{{- $machine := index .gpgSigning.machines $machineID -}}
+{{- if $machine -}}
+[user]
+    signingkey = {{ $machine.fingerprint }}!
+[gpg]
+    format = openpgp
+    program = gpg
+[commit]
+    gpgsign = true
+[tag]
+    forceSignAnnotated = true
+{{- end -}}

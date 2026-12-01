@@ -1,0 +1,6 @@
+{{- $id := default "" (get . "machineID") -}}
+{{- if and .setups.development .features.encryption (not .features.codespace) (not .features.ephemeral) (not (empty $id)) -}}
+#!/usr/bin/env sh
+set -eu
+{{ joinPath .chezmoi.sourceDir ".." "scripts" "gpg-machines.sh" | quote }} setup-machine --machine {{ $id | quote }}
+{{- end }}
