@@ -13,7 +13,7 @@ die() {
 
 require_tools() {
     local tool
-    for tool in gpg gpgconf chezmoi jq; do
+    for tool in gpg gpgconf chezmoi jq curl; do
         command -v "$tool" >/dev/null 2>&1 || die "Required command is not installed: $tool"
     done
 }
@@ -99,40 +99,73 @@ validate_bundle() {
     remove_keyring "$directory"
 }
 
-# Replace the GitHub copy of the public key so commits signed by the new subkey show "Verified".
-# Optional and best-effort: skipped without gh, and never fails the enrollment.
-upload_public_key() {
-    local primary="$1" new_key="$2" old_key="$3"
-    local manual="upload $new_key to GitHub manually (Settings > SSH and GPG keys)"
+GITHUB_TOKEN_ENTRY="Development/github-gpg-token"
 
-    if ! command -v gh >/dev/null 2>&1; then
-        echo "gh is not installed; $manual"
-        return 0
+# Prints the GitHub token stored as the password of $GITHUB_TOKEN_ENTRY in KeePassXC.
+read_github_token() {
+    if [[ -z "${KEEPASSXC_PASSPHRASE:-}" ]]; then
+        echo "ERROR: KEEPASSXC_PASSPHRASE is not set, so the GitHub token ($GITHUB_TOKEN_ENTRY) cannot be read from KeePassXC" >&2
+        return 1
     fi
+    local token
+    token="$(chezmoi --source "$REPO" execute-template "{{ (keepassxc \"$GITHUB_TOKEN_ENTRY\").Password }}")" || token=""
+    if [[ -z "$token" ]]; then
+        echo "ERROR: GitHub token is missing: store a token with the admin:gpg_key scope as the password of KeePassXC entry $GITHUB_TOKEN_ENTRY" >&2
+        return 1
+    fi
+    printf '%s' "$token"
+}
+
+# github_api METHOD PATH [curl args...]: prints the response body; reports non-2xx responses.
+# Uses $token from the caller. The header is passed through a file descriptor so the token
+# never appears in the process list.
+github_api() {
+    local method="$1" path="$2" response status
+    shift 2
+    response="$(curl -sS -w '\n%{http_code}' -X "$method" \
+        -H "Accept: application/vnd.github+json" \
+        -H "X-GitHub-Api-Version: 2022-11-28" \
+        -H @<(printf 'Authorization: Bearer %s\n' "$token") \
+        "https://api.github.com/$path" "$@")" || return 1
+    status="${response##*$'\n'}"
+    response="${response%$'\n'*}"
+    if [[ "$status" != 2* ]]; then
+        echo "GitHub API $method $path failed (HTTP $status): $response" >&2
+        return 1
+    fi
+    printf '%s' "$response"
+}
+
+# Replace the GitHub copy of the public key so commits signed by new subkeys show "Verified".
+# Errors are reported but never fail enrollment; the upload can be retried on its own.
+upload_public_key() {
+    local retry="public key not uploaded to GitHub; retry with: scripts/gpg-machines.sh upload-public-key"
+    local primary token public_key keys old_ids old_raw id
+    primary="$(jq -r '.gpgSigning.primaryFingerprint' "$REGISTRY")"
+    token="$(read_github_token)" || { echo "ERROR: $retry" >&2; return 0; }
+    public_key="$(render_template_file "$BUNDLES/public.asc")"
+    [[ -n "$public_key" ]] || { echo "ERROR: rendered public.asc is empty; $retry" >&2; return 0; }
 
     # GitHub identifies a GPG key by the last 16 hex digits of the primary fingerprint.
-    local ids
-    if ! ids="$(gh api user/gpg_keys --jq ".[] | select(.key_id == \"${primary: -16}\") | .id")"; then
-        echo "Warning: could not read your GitHub GPG keys (try: gh auth refresh -s admin:gpg_key); $manual" >&2
-        return 0
-    fi
+    keys="$(github_api GET user/gpg_keys)" || { echo "ERROR: $retry" >&2; return 0; }
+    old_ids="$(jq -r --arg key_id "${primary: -16}" '.[] | select(.key_id == $key_id) | .id' <<<"$keys")"
+    old_raw="$(jq -r --arg key_id "${primary: -16}" 'first(.[] | select(.key_id == $key_id) | .raw_key) // empty' <<<"$keys")"
 
     # GitHub refuses a second copy of the same primary key, so remove the old copy first.
-    local id
-    for id in $ids; do
-        gh api -X DELETE "user/gpg_keys/$id" >/dev/null || {
-            echo "Warning: could not remove the old key from GitHub; $manual" >&2
-            return 0
-        }
+    for id in $old_ids; do
+        github_api DELETE "user/gpg_keys/$id" >/dev/null || { echo "ERROR: $retry" >&2; return 0; }
     done
 
-    if gh api user/gpg_keys -F "armored_public_key=@$new_key" >/dev/null; then
+    if jq -n --arg key "$public_key" '{armored_public_key: $key}' |
+        github_api POST user/gpg_keys --data-binary @- >/dev/null; then
         echo "Uploaded the updated public key to GitHub"
         return 0
     fi
-    echo "Warning: upload to GitHub failed; $manual" >&2
-    # Put the previous key back so existing commits keep showing "Verified".
-    if [[ -n "$ids" ]] && gh api user/gpg_keys -F "armored_public_key=@$old_key" >/dev/null 2>&1; then
+    echo "ERROR: $retry" >&2
+
+    # Put GitHub's previous copy back so existing commits keep showing "Verified".
+    if [[ -n "$old_raw" ]] && jq -n --arg key "$old_raw" '{armored_public_key: $key}' |
+        github_api POST user/gpg_keys --data-binary @- >/dev/null; then
         echo "Restored the previous public key on GitHub" >&2
     fi
 }
@@ -174,10 +207,7 @@ enroll_machine() {
     [[ "$primary_secret_count" -eq 1 ]] ||
         die "Primary backup does not contain only the expected primary private key"
 
-    local before subkey exported old_public
-    # Keep the pre-enrollment public key in case the GitHub upload needs rolling back.
-    old_public="$(mktemp "${TMPDIR:-/tmp}/gpg-public-old.XXXXXX")"
-    gpg_run "$directory" --armor --export "$primary" >"$old_public"
+    local before subkey exported
     before="$(gpg_run "$directory" --with-colons --with-fingerprint --list-keys 2>/dev/null |
         awk -F: '$1=="fpr"{print $10}')"
     gpg_run "$directory" --pinentry-mode loopback --passphrase '' \
@@ -200,8 +230,7 @@ enroll_machine() {
     rm -f "$exported"
     remove_keyring "$directory"
     echo "Enrolled $machine $subkey"
-    upload_public_key "$primary" "$BUNDLES/public.asc" "$old_public"
-    rm -f "$old_public"
+    upload_public_key
     echo "Commit and push the updated registry, public key, and encrypted bundle before enrolling another machine."
 }
 
@@ -307,6 +336,7 @@ Usage:
   gpg-machines.sh list
   gpg-machines.sh setup-machine --machine MACHINE
   gpg-machines.sh import-machine --machine MACHINE
+  gpg-machines.sh upload-public-key
 EOF
 }
 
@@ -356,6 +386,9 @@ main() {
         import-machine)
             [[ -n "$machine" ]] || die "import-machine requires --machine"
             import_machine "$machine"
+            ;;
+        upload-public-key)
+            upload_public_key
             ;;
         *)
             usage

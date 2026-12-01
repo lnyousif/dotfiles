@@ -146,49 +146,65 @@ function Validate-Bundle([byte[]] $Data, [string] $Primary, [string] $Subkey) {
     }
 }
 
-# Replace the GitHub copy of the public key so commits signed by the new subkey show "Verified".
-# Optional and best-effort: skipped without gh, and never fails the enrollment.
-function Publish-PublicKey([string] $Primary, [string] $NewKeyPath, [byte[]] $OldKey) {
-    $manual = "upload $NewKeyPath to GitHub manually (Settings > SSH and GPG keys)"
-    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
-        Write-Output "gh is not installed; $manual"
-        return
-    }
+$GitHubTokenEntry = "Development/github-gpg-token"
 
-    # GitHub identifies a GPG key by the last 16 hex digits of the primary fingerprint.
-    $keyId = $Primary.Substring($Primary.Length - 16)
-    $ids = @(& gh api user/gpg_keys --jq ".[] | select(.key_id == \"$keyId\") | .id")
-    if ($LASTEXITCODE -ne 0) {
-        Write-Warning "Could not read your GitHub GPG keys (try: gh auth refresh -s admin:gpg_key); $manual"
-        return
+# Returns the GitHub token stored as the password of $GitHubTokenEntry in KeePassXC, or $null.
+function Get-GitHubToken {
+    if (-not $env:KEEPASSXC_PASSPHRASE) {
+        Write-Error "KEEPASSXC_PASSPHRASE is not set, so the GitHub token ($GitHubTokenEntry) cannot be read from KeePassXC" -ErrorAction Continue
+        return $null
     }
+    $token = (& chezmoi --source $Repo execute-template "{{ (keepassxc `"$GitHubTokenEntry`").Password }}" | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $token) {
+        Write-Error "GitHub token is missing: store a token with the admin:gpg_key scope as the password of KeePassXC entry $GitHubTokenEntry" -ErrorAction Continue
+        return $null
+    }
+    return $token
+}
 
-    # GitHub refuses a second copy of the same primary key, so remove the old copy first.
-    foreach ($id in $ids | Where-Object { $_ }) {
-        & gh api -X DELETE "user/gpg_keys/$id" | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            Write-Warning "Could not remove the old key from GitHub; $manual"
-            return
+# Replace the GitHub copy of the public key so commits signed by new subkeys show "Verified".
+# Errors are reported but never fail enrollment; the upload can be retried on its own.
+function Publish-PublicKey {
+    $retry = "public key not uploaded to GitHub; retry with: scripts/gpg-machines.ps1 upload-public-key"
+    $primary = (Get-Registry).gpgSigning.primaryFingerprint
+    $token = Get-GitHubToken
+    if (-not $token) { Write-Error $retry -ErrorAction Continue; return }
+
+    $publicKey = (Get-Content -Raw (Join-Path $Bundles "public.asc") | & chezmoi --source $Repo execute-template | Out-String)
+    if (-not $publicKey.Trim()) { Write-Error "Rendered public.asc is empty; $retry" -ErrorAction Continue; return }
+
+    $api = "https://api.github.com/user/gpg_keys"
+    $headers = @{
+        Authorization          = "Bearer $token"
+        Accept                 = "application/vnd.github+json"
+        "X-GitHub-Api-Version" = "2022-11-28"
+    }
+    $uploaded = $false
+    $oldKeys = @()
+    try {
+        # GitHub identifies a GPG key by the last 16 hex digits of the primary fingerprint.
+        $keyId = $primary.Substring($primary.Length - 16)
+        $oldKeys = @(Invoke-RestMethod -Headers $headers -Uri $api | Where-Object { $_.key_id -eq $keyId })
+
+        # GitHub refuses a second copy of the same primary key, so remove the old copy first.
+        foreach ($key in $oldKeys) {
+            Invoke-RestMethod -Method Delete -Headers $headers -Uri "$api/$($key.id)" | Out-Null
         }
-    }
-
-    & gh api user/gpg_keys -F "armored_public_key=@$NewKeyPath" | Out-Null
-    if ($LASTEXITCODE -eq 0) {
+        $body = @{ armored_public_key = $publicKey } | ConvertTo-Json
+        Invoke-RestMethod -Method Post -Headers $headers -Uri $api -Body $body -ContentType "application/json" | Out-Null
+        $uploaded = $true
         Write-Output "Uploaded the updated public key to GitHub"
-        return
+    } catch {
+        Write-Error "GitHub API request failed: $($_.Exception.Message); $retry" -ErrorAction Continue
     }
-    Write-Warning "Upload to GitHub failed; $manual"
 
-    # Put the previous key back so existing commits keep showing "Verified".
-    if ($ids | Where-Object { $_ }) {
-        $oldKeyPath = [System.IO.Path]::GetTempFileName()
+    # Put GitHub's previous copy back so existing commits keep showing "Verified".
+    if (-not $uploaded -and $oldKeys.Count -gt 0) {
         try {
-            [System.IO.File]::WriteAllBytes($oldKeyPath, $OldKey)
-            & gh api user/gpg_keys -F "armored_public_key=@$oldKeyPath" 2>$null | Out-Null
-            if ($LASTEXITCODE -eq 0) { Write-Warning "Restored the previous public key on GitHub" }
-        } finally {
-            Remove-Item -Force $oldKeyPath -ErrorAction SilentlyContinue
-        }
+            $body = @{ armored_public_key = $oldKeys[0].raw_key } | ConvertTo-Json
+            Invoke-RestMethod -Method Post -Headers $headers -Uri $api -Body $body -ContentType "application/json" | Out-Null
+            Write-Warning "Restored the previous public key on GitHub"
+        } catch { }
     }
 }
 
@@ -220,8 +236,6 @@ function Enroll-Machine([string] $Machine, [string] $OsName) {
             Stop-WithError "Primary backup does not contain only the expected primary private key"
         }
 
-        # Keep the pre-enrollment public key in case the GitHub upload needs rolling back.
-        $oldPublic = Invoke-Gpg $directory @("--armor", "--export", $primary)
         $before = @((Get-Fingerprints $directory $false) | Where-Object { $_.Fingerprint } | Select-Object -ExpandProperty Fingerprint)
         Invoke-Gpg $directory @("--pinentry-mode", "loopback", "--passphrase", "", "--quick-add-key", $primary, "ed25519", "sign", "1y") *> $null
         $subkey = @((Get-Fingerprints $directory $false) | Where-Object { $_.Type -eq "sub" -and $_.Fingerprint -notin $before } | Select-Object -First 1 -ExpandProperty Fingerprint)
@@ -240,7 +254,7 @@ function Enroll-Machine([string] $Machine, [string] $OsName) {
         Save-Registry $state
 
         Write-Output "Enrolled $Machine $subkey"
-        Publish-PublicKey $primary (Join-Path $Bundles "public.asc") $oldPublic
+        Publish-PublicKey
         Write-Output "Commit and push the updated registry, public key, and encrypted bundle before enrolling another machine."
     } finally {
         Remove-Keyring $directory
@@ -339,6 +353,7 @@ function Show-Usage {
     Write-Output "  gpg-machines.ps1 list"
     Write-Output "  gpg-machines.ps1 setup-machine --machine MACHINE"
     Write-Output "  gpg-machines.ps1 import-machine --machine MACHINE"
+    Write-Output "  gpg-machines.ps1 upload-public-key"
 }
 
 Assert-Tools
@@ -377,6 +392,9 @@ try {
         "import-machine" {
             if (-not $machine) { Stop-WithError "import-machine requires --machine" }
             Import-Machine $machine
+        }
+        "upload-public-key" {
+            Publish-PublicKey
         }
         default {
             Show-Usage
