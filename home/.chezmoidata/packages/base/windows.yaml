@@ -11,7 +11,7 @@ packages:
         - KeePassXCTeam.KeePassXC
         - sharkdp.fd
         - junegunn.fzf
-        - tldr-pages.tldr
+        - tldr-pages.tlrc
         - sharkdp.bat
       pips: []
       pnpm: []

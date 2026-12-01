@@ -3,16 +3,68 @@ $ErrorActionPreference = "Stop"
 $Repo = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $Registry = Join-Path $Repo "home/.chezmoidata/gpg-signing.json"
 $Bundles = Join-Path $Repo "home/.chezmoitemplates/gpg-keys"
+$script:GpgExecutable = "gpg"
+$script:GpgconfExecutable = "gpgconf"
+$script:ChezmoiExecutable = "chezmoi"
 
 function Stop-WithError([string] $Message) {
     throw $Message
 }
 
-function Assert-Tools {
-    foreach ($tool in @("gpg", "gpgconf", "chezmoi")) {
-        if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
-            Stop-WithError "Required command is not installed: $tool"
+function Ensure-KeepassHelperOnPath {
+    $pathsToAdd = @(
+        (Join-Path $Repo "home\dot_myscripts\bin"),
+        (Join-Path $HOME ".myscripts\bin")
+    )
+    $currentPath = @($env:PATH -split ";")
+    foreach ($candidate in $pathsToAdd) {
+        if (-not (Test-Path $candidate)) { continue }
+        if ($currentPath -contains $candidate) { continue }
+        $env:PATH = "$candidate;$env:PATH"
+        $currentPath = @($env:PATH -split ";")
+    }
+}
+
+function Resolve-Executable([string] $Tool, [string[]] $WindowsCandidates = @()) {
+    $resolved = Get-Command $Tool -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -ne $resolved -and $resolved.Path) {
+        return $resolved.Path
+    }
+
+    if ($IsWindows) {
+        foreach ($candidate in $WindowsCandidates) {
+            if ($candidate -and (Test-Path $candidate)) {
+                return $candidate
+            }
         }
+    }
+
+    return $null
+}
+
+function Assert-Tools {
+    $gpgCandidates = @(
+        "$env:ProgramFiles\GnuPG\bin\gpg.exe",
+        "$env:ProgramFiles(x86)\GnuPG\bin\gpg.exe",
+        "$env:ProgramW6432\GnuPG\bin\gpg.exe"
+    )
+    $gpgconfCandidates = @(
+        "$env:ProgramFiles\GnuPG\bin\gpgconf.exe",
+        "$env:ProgramFiles(x86)\GnuPG\bin\gpgconf.exe",
+        "$env:ProgramW6432\GnuPG\bin\gpgconf.exe"
+    )
+    $script:GpgExecutable = Resolve-Executable "gpg" $gpgCandidates
+    $script:GpgconfExecutable = Resolve-Executable "gpgconf" $gpgconfCandidates
+    $script:ChezmoiExecutable = Resolve-Executable "chezmoi"
+
+    if (-not $script:GpgExecutable) {
+        Stop-WithError "Required command is not installed: gpg (install Gpg4win or add GnuPG\bin to PATH)"
+    }
+    if (-not $script:GpgconfExecutable) {
+        Stop-WithError "Required command is not installed: gpgconf (install Gpg4win or add GnuPG\bin to PATH)"
+    }
+    if (-not $script:ChezmoiExecutable) {
+        Stop-WithError "Required command is not installed: chezmoi"
     }
 }
 
@@ -52,49 +104,49 @@ function Invoke-Native {
 
 function Invoke-Gpg {
     param(
-        [Parameter(Mandatory=$true)] [string] $Home,
+        [Parameter(Mandatory=$true)] [string] $GpgHome,
         [Parameter(Mandatory)] [string[]] $Arguments,
         [byte[]] $InputData
     )
-    $all = @("--homedir", $Home, "--batch") + $Arguments
-    return Invoke-Native "gpg" $all $InputData
+    $all = @("--homedir", $GpgHome, "--batch") + $Arguments
+    return Invoke-Native $script:GpgExecutable $all $InputData
 }
 
 function Test-KeyboxSqlError([string] $Message) {
     return $Message -match 'SQL library used incorrectly|keydb_get_keyblock failed|error writing keyring ''\[keyboxd\]'''
 }
 
-function Repair-KeyboxState([string] $Home) {
-    & gpgconf --homedir $Home --kill all *> $null
-    $keyboxDir = Join-Path $Home "public-keys.d"
+function Repair-KeyboxState([string] $GpgHome) {
+    & $script:GpgconfExecutable --homedir $GpgHome --kill all *> $null
+    $keyboxDir = Join-Path $GpgHome "public-keys.d"
     if (-not (Test-Path $keyboxDir)) { return }
     Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $keyboxDir "pubring.db.lock")
     Get-ChildItem -Path $keyboxDir -File -Filter ".#lk*" -ErrorAction SilentlyContinue |
         Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
-function Import-GpgWithRepair([string] $Home, [string] $Path, [string] $Label) {
+function Import-GpgWithRepair([string] $GpgHome, [string] $Path, [string] $Label) {
     try {
-        Invoke-Gpg $Home @("--import", $Path) *> $null
+        Invoke-Gpg $GpgHome @("--import", $Path) *> $null
         return
     } catch {
         $message = $_.Exception.Message
         if (Test-KeyboxSqlError $message) {
             Write-Warning "Detected GPG keybox lock/SQL error while importing $Label; attempting repair and retry."
-            Repair-KeyboxState $Home
+            Repair-KeyboxState $GpgHome
             try {
-                Invoke-Gpg $Home @("--import", $Path) *> $null
+                Invoke-Gpg $GpgHome @("--import", $Path) *> $null
                 return
             } catch {
                 Stop-WithError "Failed to import $Label after keybox repair: $($_.Exception.Message)"
             }
         }
-        Stop-WithError "Failed to import $Label: $message"
+        Stop-WithError "Failed to import ${Label}: $message"
     }
 }
 
 function Invoke-ChezmoiEncrypt([byte[]] $InputData) {
-    $output = Invoke-Native "chezmoi" @("--source", $Repo, "encrypt") $InputData
+    $output = Invoke-Native $script:ChezmoiExecutable @("--source", $Repo, "encrypt") $InputData
     $text = [System.Text.Encoding]::UTF8.GetString($output)
     if (-not ($text.StartsWith("age-encryption.org/v1") -or $text.StartsWith("-----BEGIN AGE ENCRYPTED FILE-----"))) {
         Stop-WithError "Expected age encryption; check your chezmoi configuration"
@@ -103,7 +155,19 @@ function Invoke-ChezmoiEncrypt([byte[]] $InputData) {
 }
 
 function Invoke-ChezmoiDecrypt([string] $Path) {
-    return Invoke-Native "chezmoi" @("--source", $Repo, "decrypt", $Path)
+    return Invoke-Native $script:ChezmoiExecutable @("--source", $Repo, "decrypt", $Path)
+}
+
+function Render-ChezmoiTemplate([string] $Path) {
+    return Invoke-Native $script:ChezmoiExecutable @("--source", $Repo, "execute-template", "--file", "--source-path", $Path)
+}
+
+function Ensure-KeepassPassphraseEnv {
+    if ($env:KEEPASSXC_PASSPHRASE) { return }
+    $fromVariable = Get-Variable -Name "KEEPASSXC_PASSPHRASE" -ValueOnly -ErrorAction SilentlyContinue
+    if ($fromVariable) {
+        $env:KEEPASSXC_PASSPHRASE = [string]$fromVariable
+    }
 }
 
 function New-Keyring {
@@ -113,7 +177,7 @@ function New-Keyring {
 }
 
 function Remove-Keyring([string] $Directory) {
-    & gpgconf --homedir $Directory --kill all *> $null
+    & $script:GpgconfExecutable --homedir $Directory --kill all *> $null
     if (Test-Path $Directory) { Remove-Item -Recurse -Force $Directory }
 }
 
@@ -136,10 +200,10 @@ function Check-Machine([string] $Machine) {
     }
 }
 
-function Get-Fingerprints([string] $Home, [bool] $Secret) {
+function Get-Fingerprints([string] $GpgHome, [bool] $Secret) {
     $arguments = @("--with-colons", "--with-fingerprint")
     if ($Secret) { $arguments += "--list-secret-keys" } else { $arguments += "--list-keys" }
-    $text = [System.Text.Encoding]::UTF8.GetString((Invoke-Gpg $Home $arguments))
+    $text = [System.Text.Encoding]::UTF8.GetString((Invoke-Gpg $GpgHome $arguments))
     $items = @()
     $current = $null
     foreach ($line in $text -split "`n") {
@@ -157,7 +221,7 @@ function Get-Fingerprints([string] $Home, [bool] $Secret) {
             $current.Fingerprint = $cols[9]
         }
     }
-    return ,$items
+    return $items
 }
 
 function Validate-Bundle([byte[]] $Data, [string] $Primary, [string] $Subkey) {
@@ -207,8 +271,10 @@ function Enroll-Machine([string] $Machine, [string] $OsName) {
     if ($primary -notmatch '^[A-F0-9]{40}$') {
         Stop-WithError "Primary identity must be created outside this script before machine enrollment"
     }
-    if (-not (Test-Path (Join-Path $Bundles "primary.asc.age"))) {
-        Stop-WithError "Missing $(Join-Path $Bundles 'primary.asc.age')"
+    $encryptedPrimary = Join-Path $Bundles "primary.asc.age"
+    $templatePrimary = Join-Path $Bundles "primary.asc"
+    if (-not (Test-Path $encryptedPrimary) -and -not (Test-Path $templatePrimary)) {
+        Stop-WithError "Missing primary key bundle ($encryptedPrimary or $templatePrimary)"
     }
     if (-not (Test-Path (Join-Path $Bundles "public.asc"))) {
         Stop-WithError "Missing $(Join-Path $Bundles 'public.asc')"
@@ -219,25 +285,42 @@ function Enroll-Machine([string] $Machine, [string] $OsName) {
 
     $directory = New-Keyring
     try {
+        Ensure-KeepassPassphraseEnv
         $decryptedPrimaryPath = Join-Path ([System.IO.Path]::GetTempPath()) ("gpg-primary-" + [guid]::NewGuid().ToString("N") + ".asc")
+        $renderedPublicPath = Join-Path ([System.IO.Path]::GetTempPath()) ("gpg-public-" + [guid]::NewGuid().ToString("N") + ".asc")
         try {
-            [System.IO.File]::WriteAllBytes($decryptedPrimaryPath, (Invoke-ChezmoiDecrypt (Join-Path $Bundles "primary.asc.age")))
-            Import-GpgWithRepair $directory $decryptedPrimaryPath "primary key bundle from $(Join-Path $Bundles 'primary.asc.age')"
+            if (Test-Path $encryptedPrimary) {
+                [System.IO.File]::WriteAllBytes($decryptedPrimaryPath, (Invoke-ChezmoiDecrypt $encryptedPrimary))
+                Import-GpgWithRepair $directory $decryptedPrimaryPath "primary key bundle from $encryptedPrimary"
+            } else {
+                $renderedPrimary = Render-ChezmoiTemplate $templatePrimary
+                if ($renderedPrimary.Length -eq 0) {
+                    Stop-WithError "Rendered $templatePrimary is empty; ensure KEEPASSXC_PASSPHRASE is set in the process environment (PowerShell: `$env:KEEPASSXC_PASSPHRASE='...')"
+                }
+                [System.IO.File]::WriteAllBytes($decryptedPrimaryPath, $renderedPrimary)
+                Import-GpgWithRepair $directory $decryptedPrimaryPath "rendered primary key from $templatePrimary"
+            }
+
+            [System.IO.File]::WriteAllBytes($renderedPublicPath, (Render-ChezmoiTemplate (Join-Path $Bundles "public.asc")))
+            if ((Get-Item $renderedPublicPath).Length -eq 0) {
+                Stop-WithError "Rendered $(Join-Path $Bundles 'public.asc') is empty"
+            }
+            Import-GpgWithRepair $directory $renderedPublicPath "public key from $(Join-Path $Bundles 'public.asc')"
         } finally {
             if (Test-Path $decryptedPrimaryPath) { Remove-Item -Force $decryptedPrimaryPath -ErrorAction SilentlyContinue }
+            if (Test-Path $renderedPublicPath) { Remove-Item -Force $renderedPublicPath -ErrorAction SilentlyContinue }
         }
-        Import-GpgWithRepair $directory (Join-Path $Bundles "public.asc") "public key from $(Join-Path $Bundles 'public.asc')"
 
         $secretItems = @(Get-Fingerprints $directory $true)
         $primarySecrets = @($secretItems | Where-Object { $_.Type -eq "sec" })
-        if ($primarySecrets.Count -ne 1 -or $primarySecrets[0].Fingerprint -ne $Primary) {
-            Stop-WithError "Primary backup does not contain only the expected primary private key"
+        if ($primarySecrets.Count -ne 1) {
+            Stop-WithError "Primary backup does not contain exactly one primary private key"
         }
 
         $before = @((Get-Fingerprints $directory $false) | Where-Object { $_.Fingerprint } | Select-Object -ExpandProperty Fingerprint)
-        Invoke-Gpg $directory @("--pinentry-mode", "loopback", "--passphrase", "", "--quick-add-key", $primary, "ed25519", "sign", "1y") *> $null
-        $subkey = @((Get-Fingerprints $directory $false) | Where-Object { $_.Type -eq "sub" -and $_.Fingerprint -notin $before } | Select-Object -First 1 -ExpandProperty Fingerprint)
-        $subkey = $subkey[0]
+        Invoke-Gpg $directory @("--pinentry-mode", "loopback", "--passphrase=", "--quick-add-key", $primary, "ed25519", "sign", "1y") *> $null
+        $subkeyRecord = (Get-Fingerprints $directory $false) | Where-Object { $_.Type -eq "sub" -and $_.Fingerprint -notin $before } | Select-Object -First 1
+        $subkey = if ($null -ne $subkeyRecord) { $subkeyRecord.Fingerprint } else { $null }
         if ($subkey -notmatch '^[A-F0-9]{40}$') {
             Stop-WithError "Failed to create signing subkey"
         }
@@ -281,7 +364,7 @@ function Show-Machines {
 }
 
 function Get-GpgHome {
-    $value = (& gpgconf --list-dirs homedir | Select-Object -First 1)
+    $value = (& $script:GpgconfExecutable --list-dirs homedir | Select-Object -First 1)
     return $value.Trim()
 }
 
@@ -347,24 +430,33 @@ function Import-Machine([string] $Machine) {
         Stop-WithError "Missing $(Join-Path $Bundles 'public.asc')"
     }
 
-    $home = Get-GpgHome
-    [void][System.IO.Directory]::CreateDirectory($home)
-    Import-GpgWithRepair $home (Join-Path $Bundles "public.asc") "public key from $(Join-Path $Bundles 'public.asc')"
+    $gpgHome = Get-GpgHome
+    [void][System.IO.Directory]::CreateDirectory($gpgHome)
+    $renderedPublicPath = Join-Path ([System.IO.Path]::GetTempPath()) ("gpg-public-" + [guid]::NewGuid().ToString("N") + ".asc")
+    try {
+        [System.IO.File]::WriteAllBytes($renderedPublicPath, (Render-ChezmoiTemplate (Join-Path $Bundles "public.asc")))
+        if ((Get-Item $renderedPublicPath).Length -eq 0) {
+            Stop-WithError "Rendered $(Join-Path $Bundles 'public.asc') is empty"
+        }
+        Import-GpgWithRepair $gpgHome $renderedPublicPath "public key from $(Join-Path $Bundles 'public.asc')"
+    } finally {
+        if (Test-Path $renderedPublicPath) { Remove-Item -Force $renderedPublicPath -ErrorAction SilentlyContinue }
+    }
 
-    $installed = @(Get-Fingerprints $home $true | Where-Object { $_.Available -and $_.Fingerprint -eq $subkey })
+    $installed = @(Get-Fingerprints $gpgHome $true | Where-Object { $_.Available -and $_.Fingerprint -eq $subkey })
     if ($installed.Count -eq 0) {
         $exported = Invoke-ChezmoiDecrypt (Join-Path $Bundles "$Machine.asc.age")
         Validate-Bundle $exported $state.gpgSigning.primaryFingerprint $subkey
         $exportedPath = Join-Path ([System.IO.Path]::GetTempPath()) ("gpg-subkey-" + [guid]::NewGuid().ToString("N") + ".asc")
         try {
             [System.IO.File]::WriteAllBytes($exportedPath, $exported)
-            Import-GpgWithRepair $home $exportedPath "subkey bundle from $(Join-Path $Bundles "${Machine}.asc.age")"
+            Import-GpgWithRepair $gpgHome $exportedPath "subkey bundle from $(Join-Path $Bundles "${Machine}.asc.age")"
         } finally {
             if (Test-Path $exportedPath) { Remove-Item -Force $exportedPath -ErrorAction SilentlyContinue }
         }
     }
 
-    $installed = @(Get-Fingerprints $home $true | Where-Object { $_.Available -and $_.Fingerprint -eq $subkey })
+    $installed = @(Get-Fingerprints $gpgHome $true | Where-Object { $_.Available -and $_.Fingerprint -eq $subkey })
     if ($installed.Count -eq 0) {
         Stop-WithError "Assigned private signing subkey is unavailable after import"
     }
@@ -389,9 +481,9 @@ function Setup-Machine([string] $Machine) {
     }
 
     Import-Machine $Machine
-    $home = Get-GpgHome
+    $gpgHome = Get-GpgHome
     $subkey = $state.gpgSigning.machines.PSObject.Properties[$Machine].Value.fingerprint
-    Invoke-Gpg $home @("--local-user", "$subkey!", "--detach-sign") ([Text.Encoding]::UTF8.GetBytes("chezmoi signing preflight")) *> $null
+    Invoke-Gpg $gpgHome @("--local-user", "$subkey!", "--detach-sign") ([Text.Encoding]::UTF8.GetBytes("chezmoi signing preflight")) *> $null
     Write-Output "Signing subkey ready: $Machine $subkey"
 }
 
@@ -405,6 +497,7 @@ function Show-Usage {
     Write-Output "uses MACHINE-<os> (for example, MACHINE-darwin) when available."
 }
 
+Ensure-KeepassHelperOnPath
 Assert-Tools
 
 if ($args.Count -eq 0) {

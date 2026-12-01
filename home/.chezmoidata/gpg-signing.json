@@ -9,6 +9,10 @@
       "laith-macbookair": {
         "os": "linux",
         "fingerprint": "888A481B2C7EFF3FF49D0BC138141A2FD48114E7"
+      },
+      "brooklyn-bookpro16-windows": {
+        "os": "windows",
+        "fingerprint": "6E8F1DC69C0120FCFB084DDD49B48E221291BDBB"
       }
     }
   }
