@@ -249,6 +249,8 @@ Functions (`_functions`, `_extra`): `cb <file>` copies a file to the clipboard,
 
 - Pre-configured global `.gitignore`
 - Commit and tag signing on development machines
+- GPG enrollment preserves previously registered machine subkeys in `public.asc`
+- GPG import auto-recovers from stale keybox lock/SQL errors and retries once
 - Machine-specific settings go in `~/.gitconfig_local` (included, not managed)
 
 ### Starship Prompt

@@ -60,6 +60,39 @@ function Invoke-Gpg {
     return Invoke-Native "gpg" $all $InputData
 }
 
+function Test-KeyboxSqlError([string] $Message) {
+    return $Message -match 'SQL library used incorrectly|keydb_get_keyblock failed|error writing keyring ''\[keyboxd\]'''
+}
+
+function Repair-KeyboxState([string] $Home) {
+    & gpgconf --homedir $Home --kill all *> $null
+    $keyboxDir = Join-Path $Home "public-keys.d"
+    if (-not (Test-Path $keyboxDir)) { return }
+    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $keyboxDir "pubring.db.lock")
+    Get-ChildItem -Path $keyboxDir -File -Filter ".#lk*" -ErrorAction SilentlyContinue |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+}
+
+function Import-GpgWithRepair([string] $Home, [string] $Path, [string] $Label) {
+    try {
+        Invoke-Gpg $Home @("--import", $Path) *> $null
+        return
+    } catch {
+        $message = $_.Exception.Message
+        if (Test-KeyboxSqlError $message) {
+            Write-Warning "Detected GPG keybox lock/SQL error while importing $Label; attempting repair and retry."
+            Repair-KeyboxState $Home
+            try {
+                Invoke-Gpg $Home @("--import", $Path) *> $null
+                return
+            } catch {
+                Stop-WithError "Failed to import $Label after keybox repair: $($_.Exception.Message)"
+            }
+        }
+        Stop-WithError "Failed to import $Label: $message"
+    }
+}
+
 function Invoke-ChezmoiEncrypt([byte[]] $InputData) {
     $output = Invoke-Native "chezmoi" @("--source", $Repo, "encrypt") $InputData
     $text = [System.Text.Encoding]::UTF8.GetString($output)
@@ -130,7 +163,13 @@ function Get-Fingerprints([string] $Home, [bool] $Secret) {
 function Validate-Bundle([byte[]] $Data, [string] $Primary, [string] $Subkey) {
     $directory = New-Keyring
     try {
-        Invoke-Gpg $directory @("--import") $Data *> $null
+        $dataPath = Join-Path ([System.IO.Path]::GetTempPath()) ("gpg-validate-" + [guid]::NewGuid().ToString("N") + ".asc")
+        try {
+            [System.IO.File]::WriteAllBytes($dataPath, $Data)
+            Import-GpgWithRepair $directory $dataPath "bundle validation data"
+        } finally {
+            if (Test-Path $dataPath) { Remove-Item -Force $dataPath -ErrorAction SilentlyContinue }
+        }
         $items = @(Get-Fingerprints $directory $true)
         $primaries = @($items | Where-Object { $_.Type -eq "sec" } | Select-Object -ExpandProperty Fingerprint)
         $available = @($items | Where-Object { $_.Available } | Select-Object -ExpandProperty Fingerprint)
@@ -143,6 +182,21 @@ function Validate-Bundle([byte[]] $Data, [string] $Primary, [string] $Subkey) {
         }
     } finally {
         Remove-Keyring $directory
+    }
+}
+
+function Assert-PublicSubkeysPreserved([string] $Directory, [string] $NewSubkey, [object] $State) {
+    $currentSubkeys = @((Get-Fingerprints $Directory $false) |
+        Where-Object { $_.Type -eq "sub" -and $_.Fingerprint } |
+        Select-Object -ExpandProperty Fingerprint)
+    foreach ($machine in $State.gpgSigning.machines.PSObject.Properties) {
+        $knownSubkey = [string]$machine.Value.fingerprint
+        if ($knownSubkey -and $knownSubkey -notin $currentSubkeys) {
+            Stop-WithError "Refusing to rewrite public key: existing machine subkey $knownSubkey would be missing"
+        }
+    }
+    if ($NewSubkey -notin $currentSubkeys) {
+        Stop-WithError "Refusing to rewrite public key: newly created subkey $NewSubkey is missing"
     }
 }
 
@@ -165,8 +219,14 @@ function Enroll-Machine([string] $Machine, [string] $OsName) {
 
     $directory = New-Keyring
     try {
-        Invoke-Gpg $directory @("--import") (Invoke-ChezmoiDecrypt (Join-Path $Bundles "primary.asc.age")) *> $null
-        Invoke-Gpg $directory @("--import", (Join-Path $Bundles "public.asc")) *> $null
+        $decryptedPrimaryPath = Join-Path ([System.IO.Path]::GetTempPath()) ("gpg-primary-" + [guid]::NewGuid().ToString("N") + ".asc")
+        try {
+            [System.IO.File]::WriteAllBytes($decryptedPrimaryPath, (Invoke-ChezmoiDecrypt (Join-Path $Bundles "primary.asc.age")))
+            Import-GpgWithRepair $directory $decryptedPrimaryPath "primary key bundle from $(Join-Path $Bundles 'primary.asc.age')"
+        } finally {
+            if (Test-Path $decryptedPrimaryPath) { Remove-Item -Force $decryptedPrimaryPath -ErrorAction SilentlyContinue }
+        }
+        Import-GpgWithRepair $directory (Join-Path $Bundles "public.asc") "public key from $(Join-Path $Bundles 'public.asc')"
 
         $secretItems = @(Get-Fingerprints $directory $true)
         $primarySecrets = @($secretItems | Where-Object { $_.Type -eq "sec" })
@@ -181,6 +241,8 @@ function Enroll-Machine([string] $Machine, [string] $OsName) {
         if ($subkey -notmatch '^[A-F0-9]{40}$') {
             Stop-WithError "Failed to create signing subkey"
         }
+
+        Assert-PublicSubkeysPreserved $directory $subkey $state
 
         $exported = Invoke-Gpg $directory @("--armor", "--export-secret-subkeys", "$subkey!")
         Validate-Bundle $exported $primary $subkey
@@ -287,13 +349,19 @@ function Import-Machine([string] $Machine) {
 
     $home = Get-GpgHome
     [void][System.IO.Directory]::CreateDirectory($home)
-    Invoke-Gpg $home @("--import", (Join-Path $Bundles "public.asc")) *> $null
+    Import-GpgWithRepair $home (Join-Path $Bundles "public.asc") "public key from $(Join-Path $Bundles 'public.asc')"
 
     $installed = @(Get-Fingerprints $home $true | Where-Object { $_.Available -and $_.Fingerprint -eq $subkey })
     if ($installed.Count -eq 0) {
         $exported = Invoke-ChezmoiDecrypt (Join-Path $Bundles "$Machine.asc.age")
         Validate-Bundle $exported $state.gpgSigning.primaryFingerprint $subkey
-        Invoke-Gpg $home @("--import") $exported *> $null
+        $exportedPath = Join-Path ([System.IO.Path]::GetTempPath()) ("gpg-subkey-" + [guid]::NewGuid().ToString("N") + ".asc")
+        try {
+            [System.IO.File]::WriteAllBytes($exportedPath, $exported)
+            Import-GpgWithRepair $home $exportedPath "subkey bundle from $(Join-Path $Bundles "${Machine}.asc.age")"
+        } finally {
+            if (Test-Path $exportedPath) { Remove-Item -Force $exportedPath -ErrorAction SilentlyContinue }
+        }
     }
 
     $installed = @(Get-Fingerprints $home $true | Where-Object { $_.Available -and $_.Fingerprint -eq $subkey })

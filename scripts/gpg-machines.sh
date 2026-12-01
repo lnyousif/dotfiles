@@ -71,6 +71,47 @@ gpg_run() {
     gpg --homedir "$1" --batch "${@:2}"
 }
 
+is_keybox_sql_error() {
+    local error_file="$1"
+    grep -Eq 'SQL library used incorrectly|keydb_get_keyblock failed|error writing keyring '\''\[keyboxd\]'\''' "$error_file"
+}
+
+repair_keybox_state() {
+    local home="$1"
+    gpgconf --homedir "$home" --kill all >/dev/null 2>&1 || true
+    local keybox_dir="$home/public-keys.d"
+    [[ -d "$keybox_dir" ]] || return 0
+    rm -f "$keybox_dir/pubring.db.lock"
+    find "$keybox_dir" -maxdepth 1 -type f -name '.#lk*' -delete 2>/dev/null || true
+}
+
+import_key_with_repair() {
+    local home="$1"
+    local import_file="$2"
+    local label="$3"
+    local error_file
+    error_file="$(mktemp "${TMPDIR:-/tmp}/gpg-import-error.XXXXXX")"
+
+    if gpg_run "$home" --import "$import_file" >/dev/null 2>"$error_file"; then
+        rm -f "$error_file"
+        return 0
+    fi
+
+    if is_keybox_sql_error "$error_file"; then
+        echo "Warning: Detected GPG keybox lock/SQL error while importing $label; attempting repair and retry." >&2
+        repair_keybox_state "$home"
+        if gpg_run "$home" --import "$import_file" >/dev/null 2>"$error_file"; then
+            rm -f "$error_file"
+            return 0
+        fi
+    fi
+
+    local details
+    details="$(cat "$error_file" 2>/dev/null || true)"
+    rm -f "$error_file"
+    die "Failed to import $label${details:+: $details}"
+}
+
 make_keyring() {
     local directory
     directory="$(mktemp -d "${TMPDIR:-/tmp}/chezmoi-gpg-authority.XXXXXX")"
@@ -90,7 +131,7 @@ validate_bundle() {
     local subkey="$3"
     local directory
     directory="$(make_keyring)"
-    gpg_run "$directory" --import "$data_file" >/dev/null 2>&1
+    import_key_with_repair "$directory" "$data_file" "bundle validation data"
 
     local primary_count primary_value available_count available_value signing
     primary_count="$(secret_records "$directory" | awk -F: '$1=="sec"{n++} END{print n+0}')"
@@ -106,6 +147,14 @@ validate_bundle() {
     [[ "$signing" == "$subkey" ]] || die "Assigned subkey cannot sign"
 
     remove_keyring "$directory"
+}
+
+public_subkeys() {
+    gpg_run "$1" --with-colons --with-fingerprint --list-keys 2>/dev/null |
+        awk -F: '
+            $1=="sub" {in_sub=1; next}
+            $1=="fpr" && in_sub {print $10; in_sub=0}
+        '
 }
 
 enroll_machine() {
@@ -125,10 +174,14 @@ enroll_machine() {
     local directory
     directory="$(make_keyring)"
     if [[ -f "$BUNDLES/primary.asc.age" ]]; then
-        if ! chezmoi --source "$REPO" decrypt "$BUNDLES/primary.asc.age" |
-            gpg_run "$directory" --import >/dev/null 2>&1; then
-            die "Failed to import primary key bundle from $BUNDLES/primary.asc.age"
+        local decrypted_primary
+        decrypted_primary="$(mktemp "${TMPDIR:-/tmp}/gpg-primary-import.XXXXXX")"
+        if ! chezmoi --source "$REPO" decrypt "$BUNDLES/primary.asc.age" >"$decrypted_primary"; then
+            rm -f "$decrypted_primary"
+            die "Failed to decrypt primary key bundle from $BUNDLES/primary.asc.age"
         fi
+        import_key_with_repair "$directory" "$decrypted_primary" "primary key bundle from $BUNDLES/primary.asc.age"
+        rm -f "$decrypted_primary"
     else
         local rendered_primary
         rendered_primary="$(mktemp "${TMPDIR:-/tmp}/gpg-primary-import.XXXXXX")"
@@ -137,10 +190,7 @@ enroll_machine() {
             rm -f "$rendered_primary"
             die "Rendered $BUNDLES/primary.asc is empty; ensure KEEPASSXC_PASSPHRASE is set"
         fi
-        if ! gpg_run "$directory" --import "$rendered_primary" >/dev/null 2>&1; then
-            rm -f "$rendered_primary"
-            die "Failed to import rendered primary key from $BUNDLES/primary.asc"
-        fi
+        import_key_with_repair "$directory" "$rendered_primary" "rendered primary key from $BUNDLES/primary.asc"
         rm -f "$rendered_primary"
     fi
 
@@ -148,7 +198,7 @@ enroll_machine() {
     rendered_public="$(mktemp "${TMPDIR:-/tmp}/gpg-public-import.XXXXXX")"
     render_template_file "$BUNDLES/public.asc" >"$rendered_public"
     [[ -s "$rendered_public" ]] || die "Rendered $BUNDLES/public.asc is empty"
-    gpg_run "$directory" --import "$rendered_public" >/dev/null 2>&1
+    import_key_with_repair "$directory" "$rendered_public" "public key from $BUNDLES/public.asc"
     rm -f "$rendered_public"
 
     local secret_records primary_secret_count
@@ -173,6 +223,18 @@ enroll_machine() {
         fi
     done <<< "$after"
     [[ "$subkey" =~ ^[A-F0-9]{40}$ ]] || die "Failed to create signing subkey"
+
+    local expected actual
+    expected="$(jq -r '.gpgSigning.machines // {} | to_entries[] | .value.fingerprint' "$REGISTRY")"
+    actual="$(public_subkeys "$directory")"
+    while IFS= read -r known_subkey; do
+        [[ -n "$known_subkey" ]] || continue
+        if ! printf '%s\n' "$actual" | grep -Fqx -- "$known_subkey"; then
+            die "Refusing to rewrite public key: existing machine subkey $known_subkey would be missing"
+        fi
+    done <<< "$expected"
+    printf '%s\n' "$actual" | grep -Fqx -- "$subkey" ||
+        die "Refusing to rewrite public key: newly created subkey $subkey is missing"
 
     exported="$(mktemp "${TMPDIR:-/tmp}/gpg-subkey-export.XXXXXX")"
     gpg_run "$directory" --armor --export-secret-subkeys "$subkey!" >"$exported"
@@ -306,7 +368,7 @@ import_machine() {
     rendered_public="$(mktemp "${TMPDIR:-/tmp}/gpg-public-import.XXXXXX")"
     render_template_file "$BUNDLES/public.asc" >"$rendered_public"
     [[ -s "$rendered_public" ]] || die "Rendered $BUNDLES/public.asc is empty"
-    gpg_run "$home" --import "$rendered_public" >/dev/null 2>&1
+    import_key_with_repair "$home" "$rendered_public" "public key from $BUNDLES/public.asc"
     rm -f "$rendered_public"
 
     if ! secret_records "$home" | awk -F: -v subkey="$subkey" '$1=="ssb" && $2=="yes" && $4==subkey{found=1} END{exit !found}'; then
@@ -314,7 +376,7 @@ import_machine() {
         exported="$(mktemp "${TMPDIR:-/tmp}/gpg-subkey-import.XXXXXX")"
         chezmoi --source "$REPO" decrypt "$BUNDLES/$machine.asc.age" >"$exported"
         validate_bundle "$exported" "$primary" "$subkey"
-        gpg_run "$home" --import "$exported" >/dev/null 2>&1
+        import_key_with_repair "$home" "$exported" "subkey bundle from $BUNDLES/$machine.asc.age"
         rm -f "$exported"
     fi
 
