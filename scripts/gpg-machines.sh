@@ -29,6 +29,11 @@ encrypt_stdin() {
     chezmoi --source "$REPO" encrypt
 }
 
+render_template_file() {
+    local template_path="$1"
+    chezmoi --source "$REPO" execute-template <"$template_path"
+}
+
 atomic_file() {
     local destination="$1"
     mkdir -p "$(dirname "$destination")"
@@ -102,16 +107,28 @@ enroll_machine() {
     local primary
     primary="$(jq -r '.gpgSigning.primaryFingerprint' "$REGISTRY")"
     [[ "$primary" =~ ^[A-F0-9]{40}$ ]] || die "Primary identity must be created outside this script before machine enrollment"
-    [[ -f "$BUNDLES/primary.asc.age" ]] || die "Missing $BUNDLES/primary.asc.age"
+    [[ -f "$BUNDLES/primary.asc.age" || -f "$BUNDLES/primary.asc" ]] ||
+        die "Missing primary key bundle ($BUNDLES/primary.asc.age or $BUNDLES/primary.asc)"
     [[ -f "$BUNDLES/public.asc" ]] || die "Missing $BUNDLES/public.asc"
     [[ "$(jq -r --arg machine "$machine" '.gpgSigning.machines[$machine] // empty' "$REGISTRY")" == "" ]] ||
         die "Machine already enrolled; refusing to replace its subkey"
 
     local directory
     directory="$(make_keyring)"
-    chezmoi --source "$REPO" decrypt "$BUNDLES/primary.asc.age" |
-        gpg_run "$directory" --import >/dev/null 2>&1
-    gpg_run "$directory" --import "$BUNDLES/public.asc" >/dev/null 2>&1
+    if [[ -f "$BUNDLES/primary.asc.age" ]]; then
+        chezmoi --source "$REPO" decrypt "$BUNDLES/primary.asc.age" |
+            gpg_run "$directory" --import >/dev/null 2>&1
+    else
+        render_template_file "$BUNDLES/primary.asc" |
+            gpg_run "$directory" --import >/dev/null 2>&1
+    fi
+
+    local rendered_public
+    rendered_public="$(mktemp "${TMPDIR:-/tmp}/gpg-public-import.XXXXXX")"
+    render_template_file "$BUNDLES/public.asc" >"$rendered_public"
+    [[ -s "$rendered_public" ]] || die "Rendered $BUNDLES/public.asc is empty"
+    gpg_run "$directory" --import "$rendered_public" >/dev/null 2>&1
+    rm -f "$rendered_public"
 
     local secret_records primary_secret_count
     secret_records="$(gpg_run "$directory" --with-colons --with-fingerprint --list-secret-keys 2>/dev/null)"
@@ -173,7 +190,17 @@ import_machine() {
     home="$(get_gpg_home)"
     mkdir -p "$home"
     chmod 700 "$home"
-    gpg_run "$home" --import "$BUNDLES/public.asc" >/dev/null 2>&1
+    if secret_records "$home" | awk -F: -v subkey="$subkey" '$1=="ssb" && $2=="yes" && $4==subkey{found=1} END{exit !found}'; then
+        echo "Signing subkey ready: $machine $subkey"
+        return 0
+    fi
+
+    local rendered_public
+    rendered_public="$(mktemp "${TMPDIR:-/tmp}/gpg-public-import.XXXXXX")"
+    render_template_file "$BUNDLES/public.asc" >"$rendered_public"
+    [[ -s "$rendered_public" ]] || die "Rendered $BUNDLES/public.asc is empty"
+    gpg_run "$home" --import "$rendered_public" >/dev/null 2>&1
+    rm -f "$rendered_public"
 
     if ! secret_records "$home" | awk -F: -v subkey="$subkey" '$1=="ssb" && $2=="yes" && $4==subkey{found=1} END{exit !found}'; then
         local exported
@@ -207,7 +234,7 @@ setup_machine() {
     fi
 
     import_machine "$machine"
-    local home subkey gpg_program
+    local home subkey
     home="$(get_gpg_home)"
     subkey="$(jq -r --arg machine "$machine" '.gpgSigning.machines[$machine].fingerprint' "$REGISTRY")"
     printf 'chezmoi signing preflight' |
@@ -241,11 +268,20 @@ main() {
         esac
     done
 
-    local lock="$REPO/.gpg-enrollment.lock"
+    lock="$REPO/.gpg-enrollment.lock"
     if ! mkdir -m 700 "$lock" 2>/dev/null; then
-        die "Another GPG setup is running (or a stale .gpg-enrollment.lock needs removal)."
+        if [[ -f "$lock/pid" ]]; then
+            local lock_pid
+            lock_pid="$(cat "$lock/pid" 2>/dev/null || true)"
+            if [[ -n "$lock_pid" ]] && kill -0 "$lock_pid" 2>/dev/null; then
+                die "Another GPG setup is running (pid $lock_pid)."
+            fi
+        fi
+        rm -rf "$lock"
+        mkdir -m 700 "$lock" || die "Failed to recover stale .gpg-enrollment.lock"
     fi
-    trap 'rmdir "$lock" 2>/dev/null || true' EXIT
+    printf '%s\n' "$$" >"$lock/pid"
+    trap "rm -f '$lock/pid' 2>/dev/null || true; rmdir '$lock' 2>/dev/null || true" EXIT
 
     case "$command" in
         setup-machine)
