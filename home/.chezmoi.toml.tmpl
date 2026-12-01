@@ -190,20 +190,92 @@
 {{- end -}}
 
 
-# Stable enrollment label, independent of later hostname changes.
+# GPG machine ID: a stable per-install label, independent of later hostname changes.
+# One physical machine running two OSes needs two IDs, because each OS gets its own subkey.
 {{- $machineID := "" -}}
 {{- if and $development $encryption (not $ephemeral) -}}
+  {{- $currentOS := .chezmoi.os -}}
+  {{- $reserved := list "primary" "public" "revocation" -}}
+
+  {{- /* Load the registered machines and keep the ones enrolled for this OS */ -}}
+  {{- $machines := dict -}}
+  {{- $registry := joinPath .chezmoi.sourceDir ".chezmoidata" "gpg-signing.json" -}}
+  {{- if stat $registry -}}
+    {{- $machines = (include $registry | fromJson).gpgSigning.machines | default dict -}}
+  {{- end -}}
+  {{- $sameOS := list -}}
+  {{- range $name, $entry := $machines -}}
+    {{- if eq $entry.os $currentOS -}}
+      {{- $sameOS = append $sameOS $name -}}
+    {{- end -}}
+  {{- end -}}
+
+  {{- /* Keep the previously chosen ID unless it belongs to another OS */ -}}
+  {{- $previous := get . "machineID" | default "" -}}
   {{- if env "CHEZMOI_MACHINE_ID" -}}
     {{- $machineID = env "CHEZMOI_MACHINE_ID" -}}
-  {{- else -}}
-    {{- $suggestedID := regexReplaceAll "[^a-z0-9-]" (.chezmoi.hostname | lower) "-" | trunc 63 | trimAll "-" -}}
-    {{- $machineID = promptStringOnce . "machineID" "Stable GPG machine ID (confirm or edit hostname)" $suggestedID -}}
+  {{- else if $previous -}}
+    {{- $previousEntry := get $machines $previous -}}
+    {{- if or (not $previousEntry) (eq $previousEntry.os $currentOS) -}}
+      {{- $machineID = $previous -}}
+    {{- end -}}
   {{- end -}}
-  {{- if has $machineID (list "primary" "public" "revocation") -}}
+
+  {{- if not $machineID -}}
+    {{- $host := regexReplaceAll "[^a-z0-9-]" (.chezmoi.hostname | lower) "-" | trunc 48 | trimAll "-" -}}
+    {{- $newChoice := "<register a new machine>" -}}
+
+    {{- /* Offer the IDs already registered for this OS; preselect one matching the hostname */ -}}
+    {{- $choice := $newChoice -}}
+    {{- if $sameOS -}}
+      {{- $default := $newChoice -}}
+      {{- range $candidate := list $host (printf "%s-%s" $host $currentOS) -}}
+        {{- if has $candidate $sameOS }}{{ $default = $candidate }}{{ end -}}
+      {{- end -}}
+      {{- $choice = promptChoice (printf "GPG machine for this %s install (reuse a registered %s machine, or register a new one)" $currentOS $currentOS) (append $sameOS $newChoice) $default -}}
+    {{- end -}}
+
+    {{- if ne $choice $newChoice -}}
+      {{- $machineID = $choice -}}
+    {{- else -}}
+      {{- /* Suggest <host>-<os>, adding a counter if that name is already taken */ -}}
+      {{- $suggested := printf "%s-%s" $host $currentOS -}}
+      {{- range $n := until 8 -}}
+        {{- if hasKey $machines $suggested }}{{ $suggested = printf "%s-%s-%d" $host $currentOS (add $n 2) }}{{ end -}}
+      {{- end -}}
+
+      {{- /* Ask up to 3 times; the prompt explains why the previous answer was rejected */ -}}
+      {{- $prompt := "New GPG machine ID" -}}
+      {{- range until 3 -}}
+        {{- if not $machineID -}}
+          {{- $answer := promptString $prompt $suggested | trim | lower -}}
+          {{- $taken := get $machines $answer -}}
+          {{- if not (regexMatch "^[a-z0-9][a-z0-9-]{0,62}$" $answer) -}}
+            {{- $prompt = printf "%q is invalid (1-63 lowercase letters, digits, hyphens). New GPG machine ID" $answer -}}
+          {{- else if has $answer $reserved -}}
+            {{- $prompt = printf "%q is reserved. New GPG machine ID" $answer -}}
+          {{- else if $taken -}}
+            {{- $prompt = printf "%q is already registered (%s). New GPG machine ID" $answer $taken.os -}}
+          {{- else -}}
+            {{- $machineID = $answer -}}
+          {{- end -}}
+        {{- end -}}
+      {{- end -}}
+      {{- if not $machineID -}}
+        {{- fail "No valid new GPG machine ID was given" -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+
+  {{- if has $machineID $reserved -}}
     {{- fail "This machine ID is reserved for GPG backup files" -}}
   {{- end -}}
-  {{- if and $machineID (not (regexMatch "^[a-z0-9][a-z0-9-]{0,62}$" $machineID)) -}}
+  {{- if not (regexMatch "^[a-z0-9][a-z0-9-]{0,62}$" $machineID) -}}
     {{- fail "Machine ID must be 1-63 lowercase letters, digits, or hyphens, starting with a letter or digit" -}}
+  {{- end -}}
+  {{- $entry := get $machines $machineID -}}
+  {{- if and $entry (ne $entry.os $currentOS) -}}
+    {{- fail (printf "GPG machine ID %q is registered for %s, not %s; pick another ID" $machineID $entry.os $currentOS) -}}
   {{- end -}}
 {{- end -}}
 

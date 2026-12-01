@@ -162,6 +162,27 @@ enroll_machine() {
     echo "Commit and push the updated registry, public key, and encrypted bundle before enrolling another machine."
 }
 
+current_os() {
+    case "$(uname -s)" in
+        Linux*) echo linux ;;
+        Darwin*) echo darwin ;;
+        *) die "Unsupported operating system" ;;
+    esac
+}
+
+# Machines registered for this OS can be reused; the others are listed for reference only.
+list_machines() {
+    local os_name
+    os_name="$(current_os)"
+    jq -r --arg os "$os_name" '
+        .gpgSigning.machines // {} | to_entries | sort_by(.value.os != $os, .key)[]
+        | [(if .value.os == $os then "*" else " " end), .key, .value.os, .value.fingerprint] | @tsv
+    ' "$REGISTRY" | while IFS=$'\t' read -r mark name os fingerprint; do
+        printf '%s %-32s %-8s %s\n' "$mark" "$name" "$os" "$fingerprint"
+    done
+    echo "(* = usable on this $os_name install)"
+}
+
 get_gpg_home() {
     gpgconf --list-dirs homedir | tr -d '\r'
 }
@@ -174,15 +195,10 @@ import_machine() {
     machine_os="$(jq -r --arg machine "$machine" '.gpgSigning.machines[$machine].os // empty' "$REGISTRY")"
     subkey="$(jq -r --arg machine "$machine" '.gpgSigning.machines[$machine].fingerprint // empty' "$REGISTRY")"
     primary="$(jq -r '.gpgSigning.primaryFingerprint' "$REGISTRY")"
-    [[ -n "$machine_os" ]] || die "Unknown machine ID"
+    [[ -n "$machine_os" ]] || die "Unknown machine ID: $machine (see: gpg-machines.sh list)"
 
-    local current_os
-    case "$(uname -s)" in
-        Linux*) current_os=linux ;;
-        Darwin*) current_os=darwin ;;
-        *) die "Unsupported operating system" ;;
-    esac
-    [[ "$machine_os" == "$current_os" ]] || die "Machine ID is enrolled for a different operating system"
+    [[ "$machine_os" == "$(current_os)" ]] ||
+        die "Machine ID $machine is enrolled for $machine_os, not $(current_os); run 'chezmoi init' to pick another ID"
     [[ "$subkey" =~ ^[A-F0-9]{40}$ ]] || die "Invalid subkey fingerprint in registry"
     [[ -f "$BUNDLES/public.asc" ]] || die "Missing $BUNDLES/public.asc"
 
@@ -224,13 +240,13 @@ setup_machine() {
     primary="$(jq -r '.gpgSigning.primaryFingerprint' "$REGISTRY")"
     [[ "$primary" =~ ^[A-F0-9]{40}$ ]] || die "Primary identity must be provisioned externally before machine setup"
 
-    local os_name
-    case "$(uname -s)" in
-        Linux*) os_name=linux ;;
-        Darwin*) os_name=darwin ;;
-    esac
-    if [[ "$(jq -r --arg machine "$machine" '.gpgSigning.machines[$machine] // empty' "$REGISTRY")" == "" ]]; then
+    local os_name registered_os
+    os_name="$(current_os)"
+    registered_os="$(jq -r --arg machine "$machine" '.gpgSigning.machines[$machine].os // empty' "$REGISTRY")"
+    if [[ -z "$registered_os" ]]; then
         enroll_machine "$machine" "$os_name"
+    elif [[ "$registered_os" != "$os_name" ]]; then
+        die "Machine ID $machine is enrolled for $registered_os, not $os_name; run 'chezmoi init' to pick another ID"
     fi
 
     import_machine "$machine"
@@ -245,6 +261,7 @@ setup_machine() {
 usage() {
     cat <<'EOF'
 Usage:
+  gpg-machines.sh list
   gpg-machines.sh setup-machine --machine MACHINE
   gpg-machines.sh import-machine --machine MACHINE
 EOF
@@ -258,6 +275,10 @@ main() {
     require_tools
 
     local command="$1"
+    if [[ "$command" == "list" ]]; then
+        list_machines
+        return 0
+    fi
     shift
     local machine=""
 

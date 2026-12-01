@@ -1,6 +1,7 @@
 {{- $machineID := default "" (get . "machineID") -}}
-{{- $machine := index .gpgSigning.machines $machineID -}}
-{{- if $machine -}}
+{{- $machine := get .gpgSigning.machines $machineID -}}
+{{- /* Never point git at a subkey enrolled for another OS: it is not in this keyring */ -}}
+{{- if and $machine (eq $machine.os .chezmoi.os) -}}
 [user]
     signingkey = {{ $machine.fingerprint }}!
 [gpg]

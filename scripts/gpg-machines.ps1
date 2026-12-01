@@ -198,6 +198,26 @@ function Enroll-Machine([string] $Machine, [string] $OsName) {
     }
 }
 
+# Same OS names as chezmoi's .chezmoi.os
+function Get-CurrentOs {
+    if ($IsMacOS) { return "darwin" }
+    if ($IsLinux) { return "linux" }
+    return "windows"
+}
+
+# Machines registered for this OS can be reused; the others are listed for reference only.
+function Show-Machines {
+    $currentOs = Get-CurrentOs
+    $state = Get-Registry
+    $state.gpgSigning.machines.PSObject.Properties |
+        Sort-Object { $_.Value.os -ne $currentOs }, Name |
+        ForEach-Object {
+            $mark = if ($_.Value.os -eq $currentOs) { "*" } else { " " }
+            Write-Output ("{0} {1,-32} {2,-8} {3}" -f $mark, $_.Name, $_.Value.os, $_.Value.fingerprint)
+        }
+    Write-Output "(* = usable on this $currentOs install)"
+}
+
 function Get-GpgHome {
     $value = (& gpgconf --list-dirs homedir | Select-Object -First 1)
     return $value.Trim()
@@ -208,17 +228,13 @@ function Import-Machine([string] $Machine) {
     $state = Get-Registry
     $machineState = $state.gpgSigning.machines.PSObject.Properties[$Machine]
     if ($null -eq $machineState) {
-        Stop-WithError "Unknown machine ID"
+        Stop-WithError "Unknown machine ID: $Machine (see: gpg-machines.ps1 list)"
     }
     $machineState = $machineState.Value
 
-    $currentOs = switch ([System.Environment]::OSVersion.Platform) {
-        "Win32NT" { "windows" }
-        "Unix" { "linux" }
-        default { "" }
-    }
+    $currentOs = Get-CurrentOs
     if ($machineState.os -ne $currentOs) {
-        Stop-WithError "Machine ID is enrolled for a different operating system"
+        Stop-WithError "Machine ID $Machine is enrolled for $($machineState.os), not $currentOs; run 'chezmoi init' to pick another ID"
     }
 
     $subkey = $machineState.fingerprint
@@ -253,9 +269,13 @@ function Setup-Machine([string] $Machine) {
     if ($state.gpgSigning.primaryFingerprint -notmatch '^[A-F0-9]{40}$') {
         Stop-WithError "Primary identity must be provisioned externally before machine setup"
     }
-    if ($state.gpgSigning.machines.PSObject.Properties.Name -notcontains $Machine) {
-        Enroll-Machine $Machine "windows"
+    $currentOs = Get-CurrentOs
+    $registered = $state.gpgSigning.machines.PSObject.Properties[$Machine]
+    if ($null -eq $registered) {
+        Enroll-Machine $Machine $currentOs
         $state = Get-Registry
+    } elseif ($registered.Value.os -ne $currentOs) {
+        Stop-WithError "Machine ID $Machine is enrolled for $($registered.Value.os), not $currentOs; run 'chezmoi init' to pick another ID"
     }
 
     Import-Machine $Machine
@@ -267,6 +287,7 @@ function Setup-Machine([string] $Machine) {
 
 function Show-Usage {
     Write-Output "Usage:"
+    Write-Output "  gpg-machines.ps1 list"
     Write-Output "  gpg-machines.ps1 setup-machine --machine MACHINE"
     Write-Output "  gpg-machines.ps1 import-machine --machine MACHINE"
 }
@@ -279,6 +300,10 @@ if ($args.Count -eq 0) {
 }
 
 $command = $args[0]
+if ($command -eq "list") {
+    Show-Machines
+    exit 0
+}
 $machine = $null
 for ($i = 1; $i -lt $args.Count; $i++) {
     switch ($args[$i]) {
