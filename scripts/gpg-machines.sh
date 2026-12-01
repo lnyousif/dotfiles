@@ -2,7 +2,14 @@
 
 set -euo pipefail
 
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Handle BASH_SOURCE not being set in certain contexts (e.g., command substitution)
+_this_script="${BASH_SOURCE[0]:-${0}}"
+if [[ -z "${_this_script}" ]]; then
+    echo "Error: Unable to determine script location" >&2
+    exit 1
+fi
+
+REPO="$(cd "$(dirname "${_this_script}")/.." && pwd)"
 REGISTRY="$REPO/home/.chezmoidata/gpg-signing.json"
 BUNDLES="$REPO/home/.chezmoitemplates/gpg-keys"
 
@@ -64,6 +71,47 @@ gpg_run() {
     gpg --homedir "$1" --batch "${@:2}"
 }
 
+is_keybox_sql_error() {
+    local error_file="$1"
+    grep -Eq 'SQL library used incorrectly|keydb_get_keyblock failed|error writing keyring '\''\[keyboxd\]'\''' "$error_file"
+}
+
+repair_keybox_state() {
+    local home="$1"
+    gpgconf --homedir "$home" --kill all >/dev/null 2>&1 || true
+    local keybox_dir="$home/public-keys.d"
+    [[ -d "$keybox_dir" ]] || return 0
+    rm -f "$keybox_dir/pubring.db.lock"
+    find "$keybox_dir" -maxdepth 1 -type f -name '.#lk*' -delete 2>/dev/null || true
+}
+
+import_key_with_repair() {
+    local home="$1"
+    local import_file="$2"
+    local label="$3"
+    local error_file
+    error_file="$(mktemp "${TMPDIR:-/tmp}/gpg-import-error.XXXXXX")"
+
+    if gpg_run "$home" --import "$import_file" >/dev/null 2>"$error_file"; then
+        rm -f "$error_file"
+        return 0
+    fi
+
+    if is_keybox_sql_error "$error_file"; then
+        echo "Warning: Detected GPG keybox lock/SQL error while importing $label; attempting repair and retry." >&2
+        repair_keybox_state "$home"
+        if gpg_run "$home" --import "$import_file" >/dev/null 2>"$error_file"; then
+            rm -f "$error_file"
+            return 0
+        fi
+    fi
+
+    local details
+    details="$(cat "$error_file" 2>/dev/null || true)"
+    rm -f "$error_file"
+    die "Failed to import $label${details:+: $details}"
+}
+
 make_keyring() {
     local directory
     directory="$(mktemp -d "${TMPDIR:-/tmp}/chezmoi-gpg-authority.XXXXXX")"
@@ -83,16 +131,18 @@ validate_bundle() {
     local subkey="$3"
     local directory
     directory="$(make_keyring)"
-    gpg_run "$directory" --import "$data_file" >/dev/null 2>&1
+    import_key_with_repair "$directory" "$data_file" "bundle validation data"
 
-    local primaries available signing
-    mapfile -t primaries < <(secret_records "$directory" | awk -F: '$1=="sec"{print $4}')
-    mapfile -t available < <(secret_records "$directory" | awk -F: '$1=="ssb" && $2=="yes"{print $4}')
+    local primary_count primary_value available_count available_value signing
+    primary_count="$(secret_records "$directory" | awk -F: '$1=="sec"{n++} END{print n+0}')"
+    primary_value="$(secret_records "$directory" | awk -F: '$1=="sec"{print $4; exit}')"
+    available_count="$(secret_records "$directory" | awk -F: '$1=="ssb" && $2=="yes"{n++} END{print n+0}')"
+    available_value="$(secret_records "$directory" | awk -F: '$1=="ssb" && $2=="yes"{print $4; exit}')"
     signing="$(secret_records "$directory" | awk -F: -v subkey="$subkey" '$1=="ssb" && $2=="yes" && $4==subkey && index($3,"s"){print $4}')"
 
-    [[ "${#primaries[@]}" -eq 1 && "${primaries[0]}" == "$primary" ]] ||
+    [[ "$primary_count" -eq 1 && "$primary_value" == "$primary" ]] ||
         die "Export must contain exactly the assigned primary secret key"
-    [[ "${#available[@]}" -eq 1 && "${available[0]}" == "$subkey" ]] ||
+    [[ "$available_count" -eq 1 && "$available_value" == "$subkey" ]] ||
         die "Export must contain exactly the assigned secret subkey and no other secret subkeys"
     [[ "$signing" == "$subkey" ]] || die "Assigned subkey cannot sign"
 
@@ -170,6 +220,14 @@ upload_public_key() {
     fi
 }
 
+public_subkeys() {
+    gpg_run "$1" --with-colons --with-fingerprint --list-keys 2>/dev/null |
+        awk -F: '
+            $1=="sub" {in_sub=1; next}
+            $1=="fpr" && in_sub {print $10; in_sub=0}
+        '
+}
+
 enroll_machine() {
     local machine="$1"
     local os_name="$2"
@@ -187,18 +245,31 @@ enroll_machine() {
     local directory
     directory="$(make_keyring)"
     if [[ -f "$BUNDLES/primary.asc.age" ]]; then
-        chezmoi --source "$REPO" decrypt "$BUNDLES/primary.asc.age" |
-            gpg_run "$directory" --import >/dev/null 2>&1
+        local decrypted_primary
+        decrypted_primary="$(mktemp "${TMPDIR:-/tmp}/gpg-primary-import.XXXXXX")"
+        if ! chezmoi --source "$REPO" decrypt "$BUNDLES/primary.asc.age" >"$decrypted_primary"; then
+            rm -f "$decrypted_primary"
+            die "Failed to decrypt primary key bundle from $BUNDLES/primary.asc.age"
+        fi
+        import_key_with_repair "$directory" "$decrypted_primary" "primary key bundle from $BUNDLES/primary.asc.age"
+        rm -f "$decrypted_primary"
     else
-        render_template_file "$BUNDLES/primary.asc" |
-            gpg_run "$directory" --import >/dev/null 2>&1
+        local rendered_primary
+        rendered_primary="$(mktemp "${TMPDIR:-/tmp}/gpg-primary-import.XXXXXX")"
+        render_template_file "$BUNDLES/primary.asc" >"$rendered_primary"
+        if [[ ! -s "$rendered_primary" ]]; then
+            rm -f "$rendered_primary"
+            die "Rendered $BUNDLES/primary.asc is empty; ensure KEEPASSXC_PASSPHRASE is set"
+        fi
+        import_key_with_repair "$directory" "$rendered_primary" "rendered primary key from $BUNDLES/primary.asc"
+        rm -f "$rendered_primary"
     fi
 
     local rendered_public
     rendered_public="$(mktemp "${TMPDIR:-/tmp}/gpg-public-import.XXXXXX")"
     render_template_file "$BUNDLES/public.asc" >"$rendered_public"
     [[ -s "$rendered_public" ]] || die "Rendered $BUNDLES/public.asc is empty"
-    gpg_run "$directory" --import "$rendered_public" >/dev/null 2>&1
+    import_key_with_repair "$directory" "$rendered_public" "public key from $BUNDLES/public.asc"
     rm -f "$rendered_public"
 
     local secret_records primary_secret_count
@@ -207,14 +278,34 @@ enroll_machine() {
     [[ "$primary_secret_count" -eq 1 ]] ||
         die "Primary backup does not contain only the expected primary private key"
 
-    local before subkey exported
+    local before after subkey exported
     before="$(gpg_run "$directory" --with-colons --with-fingerprint --list-keys 2>/dev/null |
         awk -F: '$1=="fpr"{print $10}')"
     gpg_run "$directory" --pinentry-mode loopback --passphrase '' \
         --quick-add-key "$primary" ed25519 sign 1y >/dev/null
-    subkey="$(gpg_run "$directory" --with-colons --with-fingerprint --list-keys 2>/dev/null |
-        awk -F: -v before="$before" '$1=="sub" {in_sub=1;next} $1=="fpr" && in_sub {if(index("\n" before "\n","\n"$10"\n")==0){print $10; exit}}')"
+    after="$(gpg_run "$directory" --with-colons --with-fingerprint --list-keys 2>/dev/null |
+        awk -F: '$1=="sub" {in_sub=1;next} $1=="fpr" && in_sub {print $10; in_sub=0}')"
+    subkey=""
+    while IFS= read -r candidate; do
+        [[ -n "$candidate" ]] || continue
+        if ! printf '%s\n' "$before" | grep -Fqx -- "$candidate"; then
+            subkey="$candidate"
+            break
+        fi
+    done <<< "$after"
     [[ "$subkey" =~ ^[A-F0-9]{40}$ ]] || die "Failed to create signing subkey"
+
+    local expected actual
+    expected="$(jq -r '.gpgSigning.machines // {} | to_entries[] | .value.fingerprint' "$REGISTRY")"
+    actual="$(public_subkeys "$directory")"
+    while IFS= read -r known_subkey; do
+        [[ -n "$known_subkey" ]] || continue
+        if ! printf '%s\n' "$actual" | grep -Fqx -- "$known_subkey"; then
+            die "Refusing to rewrite public key: existing machine subkey $known_subkey would be missing"
+        fi
+    done <<< "$expected"
+    printf '%s\n' "$actual" | grep -Fqx -- "$subkey" ||
+        die "Refusing to rewrite public key: newly created subkey $subkey is missing"
 
     exported="$(mktemp "${TMPDIR:-/tmp}/gpg-subkey-export.XXXXXX")"
     gpg_run "$directory" --armor --export-secret-subkeys "$subkey!" >"$exported"
@@ -242,6 +333,65 @@ current_os() {
     esac
 }
 
+resolve_machine_for_setup() {
+    local machine="$1"
+    local os_name="$2"
+    local machine_os scoped_machine scoped_os
+    machine_os="$(jq -r --arg machine "$machine" '.gpgSigning.machines[$machine].os // empty' "$REGISTRY")"
+    scoped_machine="${machine}-${os_name}"
+    scoped_os="$(jq -r --arg machine "$scoped_machine" '.gpgSigning.machines[$machine].os // empty' "$REGISTRY")"
+
+    if [[ -z "$machine_os" ]]; then
+        if [[ "$scoped_os" == "$os_name" ]]; then
+            printf '%s' "$scoped_machine"
+        else
+            printf '%s' "$machine"
+        fi
+        return
+    fi
+
+    if [[ "$machine_os" == "$os_name" ]]; then
+        printf '%s' "$machine"
+        return
+    fi
+
+    check_machine "$scoped_machine"
+    if [[ -n "$scoped_os" && "$scoped_os" != "$os_name" ]]; then
+        die "Machine IDs $machine and $scoped_machine are both registered for different operating systems"
+    fi
+    printf '%s' "$scoped_machine"
+}
+
+resolve_machine_for_import() {
+    local machine="$1"
+    local os_name="$2"
+    local machine_os scoped_machine scoped_os
+    machine_os="$(jq -r --arg machine "$machine" '.gpgSigning.machines[$machine].os // empty' "$REGISTRY")"
+    scoped_machine="${machine}-${os_name}"
+    scoped_os="$(jq -r --arg machine "$scoped_machine" '.gpgSigning.machines[$machine].os // empty' "$REGISTRY")"
+
+    if [[ -z "$machine_os" ]]; then
+        if [[ "$scoped_os" == "$os_name" ]]; then
+            printf '%s' "$scoped_machine"
+        else
+            printf '%s' "$machine"
+        fi
+        return
+    fi
+
+    if [[ "$machine_os" == "$os_name" ]]; then
+        printf '%s' "$machine"
+        return
+    fi
+
+    if [[ "$scoped_os" == "$os_name" ]]; then
+        printf '%s' "$scoped_machine"
+        return
+    fi
+
+    die "Machine ID $machine is enrolled for $machine_os, not $os_name; run setup-machine with $scoped_machine to enroll this OS"
+}
+
 # Machines registered for this OS can be reused; the others are listed for reference only.
 list_machines() {
     local os_name
@@ -262,6 +412,9 @@ get_gpg_home() {
 import_machine() {
     local machine="$1"
     check_machine "$machine"
+    local os_name
+    os_name="$(current_os)"
+    machine="$(resolve_machine_for_import "$machine" "$os_name")"
 
     local machine_os subkey primary
     machine_os="$(jq -r --arg machine "$machine" '.gpgSigning.machines[$machine].os // empty' "$REGISTRY")"
@@ -269,8 +422,8 @@ import_machine() {
     primary="$(jq -r '.gpgSigning.primaryFingerprint' "$REGISTRY")"
     [[ -n "$machine_os" ]] || die "Unknown machine ID: $machine (see: gpg-machines.sh list)"
 
-    [[ "$machine_os" == "$(current_os)" ]] ||
-        die "Machine ID $machine is enrolled for $machine_os, not $(current_os); run 'chezmoi init' to pick another ID"
+    [[ "$machine_os" == "$os_name" ]] ||
+        die "Machine ID $machine is enrolled for $machine_os, not $os_name; run 'chezmoi init' to pick another ID"
     [[ "$subkey" =~ ^[A-F0-9]{40}$ ]] || die "Invalid subkey fingerprint in registry"
     [[ -f "$BUNDLES/public.asc" ]] || die "Missing $BUNDLES/public.asc"
 
@@ -287,7 +440,7 @@ import_machine() {
     rendered_public="$(mktemp "${TMPDIR:-/tmp}/gpg-public-import.XXXXXX")"
     render_template_file "$BUNDLES/public.asc" >"$rendered_public"
     [[ -s "$rendered_public" ]] || die "Rendered $BUNDLES/public.asc is empty"
-    gpg_run "$home" --import "$rendered_public" >/dev/null 2>&1
+    import_key_with_repair "$home" "$rendered_public" "public key from $BUNDLES/public.asc"
     rm -f "$rendered_public"
 
     if ! secret_records "$home" | awk -F: -v subkey="$subkey" '$1=="ssb" && $2=="yes" && $4==subkey{found=1} END{exit !found}'; then
@@ -295,7 +448,7 @@ import_machine() {
         exported="$(mktemp "${TMPDIR:-/tmp}/gpg-subkey-import.XXXXXX")"
         chezmoi --source "$REPO" decrypt "$BUNDLES/$machine.asc.age" >"$exported"
         validate_bundle "$exported" "$primary" "$subkey"
-        gpg_run "$home" --import "$exported" >/dev/null 2>&1
+        import_key_with_repair "$home" "$exported" "subkey bundle from $BUNDLES/$machine.asc.age"
         rm -f "$exported"
     fi
 
@@ -314,6 +467,7 @@ setup_machine() {
 
     local os_name registered_os
     os_name="$(current_os)"
+    machine="$(resolve_machine_for_setup "$machine" "$os_name")"
     registered_os="$(jq -r --arg machine "$machine" '.gpgSigning.machines[$machine].os // empty' "$REGISTRY")"
     if [[ -z "$registered_os" ]]; then
         enroll_machine "$machine" "$os_name"
@@ -337,6 +491,9 @@ Usage:
   gpg-machines.sh setup-machine --machine MACHINE
   gpg-machines.sh import-machine --machine MACHINE
   gpg-machines.sh upload-public-key
+
+If MACHINE is already registered for another OS, setup/import automatically
+uses MACHINE-<os> (for example, MACHINE-darwin) when available.
 EOF
 }
 

@@ -1,6 +1,27 @@
 {{- $id := default "" (get . "machineID") -}}
 {{- if and .setups.development .features.encryption (not .features.codespace) (not .features.ephemeral) (not (empty $id)) -}}
-#!/usr/bin/env sh
+#!/usr/bin/env bash
+
+# Attempt to import GPG subkey for the current machine.
+# This script is optional - chezmoi will continue even if it fails.
+# However, GPG signing for chezmoi will not work without the subkey.
+
 set -eu
-{{ joinPath .chezmoi.sourceDir ".." "scripts" "gpg-machines.sh" | quote }} setup-machine --machine {{ $id | quote }}
+
+script="{{ joinPath .chezmoi.sourceDir ".." "scripts" "gpg-machines.sh" }}"
+machine="{{ $id }}"
+
+if [[ -x "$script" ]]; then
+    if "$script" setup-machine --machine "$machine"; then
+        exit 0
+    else
+        # If import fails but script exists, it might be a transient issue
+        # Log the error but allow chezmoi to continue
+        echo "Warning: Failed to import GPG subkey for $machine" >&2
+        exit 0
+    fi
+else
+    echo "Warning: GPG enrollment script not found at $script" >&2
+    exit 0
+fi
 {{- end }}

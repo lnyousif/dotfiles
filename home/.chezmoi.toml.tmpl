@@ -336,7 +336,7 @@ encryption = "age"
 # Define KeepassXC settings
 [keepassxc]
     {{- if eq .chezmoi.os "windows" }}
-    command = "my_chezmoi_keepassxc.cmd"
+    command = {{ joinPath .chezmoi.sourceDir "dot_myscripts/bin/my_chezmoi_keepassxc.cmd" | quote }}
     {{- else }}
     command = "my_chezmoi_keepassxc.sh"
     {{- end }}

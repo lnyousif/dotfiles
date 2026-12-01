@@ -32,11 +32,12 @@ function Resolve-PipCommand {
                 if ($LASTEXITCODE -ne 0) {
                     if ($WingetOutput -match "already installed|No available upgrade found|Found an existing package already installed") {
                         Write-Host -ForegroundColor Yellow " $WingetPackageId is already installed. Skipping."
-                        continue
+                    } else {
+                        throw "Exit code $LASTEXITCODE`n$WingetOutput"
                     }
-                    throw "Exit code $LASTEXITCODE`n$WingetOutput"
+                } else {
+                    Write-Host -ForegroundColor Green " $WingetPackageId installed successfully"
                 }
-                Write-Host -ForegroundColor Green " $WingetPackageId installed successfully"
             } catch {
                 Write-Host -ForegroundColor Red " Failed to install ${WingetPackageId}: $_"
                 $FailedPackages += $WingetPackageId

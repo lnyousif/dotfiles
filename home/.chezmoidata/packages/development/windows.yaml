@@ -11,7 +11,7 @@ packages:
         - pnpm.pnpm
         - nektos.act
         - Containers.PodmanTUI
-        - k0sctl.k0sctl
+        - k0sproject.k0sctl
         - Google.ContainerTools.Skaffold
         - ezwinports.make
       pips:

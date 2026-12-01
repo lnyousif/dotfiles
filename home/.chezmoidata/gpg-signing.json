@@ -2,9 +2,17 @@
   "gpgSigning": {
     "primaryFingerprint": "96542D333CC8D6463802D10524041640F66EDE16",
     "machines": {
+      "brooklyn-macbookair": {
+        "os": "darwin",
+        "fingerprint": "29A0FCE27CC3C425E46C337E108D161027215C60"
+      },
       "laith-macbookair": {
         "os": "linux",
-        "fingerprint": "F1FCDD16097AA3B0E58E69A3774A6B830B15A2BB"
+        "fingerprint": "888A481B2C7EFF3FF49D0BC138141A2FD48114E7"
+      },
+      "brooklyn-bookpro16-windows": {
+        "os": "windows",
+        "fingerprint": "6E8F1DC69C0120FCFB084DDD49B48E221291BDBB"
       }
     }
   }
