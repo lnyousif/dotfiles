@@ -223,8 +223,49 @@ function Get-GpgHome {
     return $value.Trim()
 }
 
+function Get-MachineOs([object] $State, [string] $Machine) {
+    $entry = $State.gpgSigning.machines.PSObject.Properties[$Machine]
+    if ($null -eq $entry) { return "" }
+    return [string]$entry.Value.os
+}
+
+function Resolve-MachineForSetup([string] $Machine, [string] $CurrentOs) {
+    $state = Get-Registry
+    $machineOs = Get-MachineOs $state $Machine
+    $scopedMachine = "$Machine-$CurrentOs"
+    $scopedOs = Get-MachineOs $state $scopedMachine
+    if ([string]::IsNullOrEmpty($machineOs)) {
+        if ($scopedOs -eq $CurrentOs) { return $scopedMachine }
+        return $Machine
+    }
+    if ($machineOs -eq $CurrentOs) { return $Machine }
+
+    Check-Machine $scopedMachine
+    if (-not [string]::IsNullOrEmpty($scopedOs) -and $scopedOs -ne $CurrentOs) {
+        Stop-WithError "Machine IDs $Machine and $scopedMachine are both registered for different operating systems"
+    }
+    return $scopedMachine
+}
+
+function Resolve-MachineForImport([string] $Machine, [string] $CurrentOs) {
+    $state = Get-Registry
+    $machineOs = Get-MachineOs $state $Machine
+    $scopedMachine = "$Machine-$CurrentOs"
+    $scopedOs = Get-MachineOs $state $scopedMachine
+    if ([string]::IsNullOrEmpty($machineOs)) {
+        if ($scopedOs -eq $CurrentOs) { return $scopedMachine }
+        return $Machine
+    }
+    if ($machineOs -eq $CurrentOs) { return $Machine }
+    if ($scopedOs -eq $CurrentOs) { return $scopedMachine }
+
+    Stop-WithError "Machine ID $Machine is enrolled for $machineOs, not $CurrentOs; run setup-machine with $scopedMachine to enroll this OS"
+}
+
 function Import-Machine([string] $Machine) {
     Check-Machine $Machine
+    $currentOs = Get-CurrentOs
+    $Machine = Resolve-MachineForImport $Machine $currentOs
     $state = Get-Registry
     $machineState = $state.gpgSigning.machines.PSObject.Properties[$Machine]
     if ($null -eq $machineState) {
@@ -232,7 +273,6 @@ function Import-Machine([string] $Machine) {
     }
     $machineState = $machineState.Value
 
-    $currentOs = Get-CurrentOs
     if ($machineState.os -ne $currentOs) {
         Stop-WithError "Machine ID $Machine is enrolled for $($machineState.os), not $currentOs; run 'chezmoi init' to pick another ID"
     }
@@ -270,6 +310,8 @@ function Setup-Machine([string] $Machine) {
         Stop-WithError "Primary identity must be provisioned externally before machine setup"
     }
     $currentOs = Get-CurrentOs
+    $Machine = Resolve-MachineForSetup $Machine $currentOs
+    $state = Get-Registry
     $registered = $state.gpgSigning.machines.PSObject.Properties[$Machine]
     if ($null -eq $registered) {
         Enroll-Machine $Machine $currentOs
@@ -290,6 +332,9 @@ function Show-Usage {
     Write-Output "  gpg-machines.ps1 list"
     Write-Output "  gpg-machines.ps1 setup-machine --machine MACHINE"
     Write-Output "  gpg-machines.ps1 import-machine --machine MACHINE"
+    Write-Output ""
+    Write-Output "If MACHINE is already registered for another OS, setup/import automatically"
+    Write-Output "uses MACHINE-<os> (for example, MACHINE-darwin) when available."
 }
 
 Assert-Tools
