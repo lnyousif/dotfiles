@@ -2,7 +2,14 @@
 
 set -euo pipefail
 
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Handle BASH_SOURCE not being set in certain contexts (e.g., command substitution)
+_this_script="${BASH_SOURCE[0]:-${0}}"
+if [[ -z "${_this_script}" ]]; then
+    echo "Error: Unable to determine script location" >&2
+    exit 1
+fi
+
+REPO="$(cd "$(dirname "${_this_script}")/.." && pwd)"
 REGISTRY="$REPO/home/.chezmoidata/gpg-signing.json"
 BUNDLES="$REPO/home/.chezmoitemplates/gpg-keys"
 
