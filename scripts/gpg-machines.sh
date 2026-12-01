@@ -99,6 +99,44 @@ validate_bundle() {
     remove_keyring "$directory"
 }
 
+# Replace the GitHub copy of the public key so commits signed by the new subkey show "Verified".
+# Optional and best-effort: skipped without gh, and never fails the enrollment.
+upload_public_key() {
+    local primary="$1" new_key="$2" old_key="$3"
+    local manual="upload $new_key to GitHub manually (Settings > SSH and GPG keys)"
+
+    if ! command -v gh >/dev/null 2>&1; then
+        echo "gh is not installed; $manual"
+        return 0
+    fi
+
+    # GitHub identifies a GPG key by the last 16 hex digits of the primary fingerprint.
+    local ids
+    if ! ids="$(gh api user/gpg_keys --jq ".[] | select(.key_id == \"${primary: -16}\") | .id")"; then
+        echo "Warning: could not read your GitHub GPG keys (try: gh auth refresh -s admin:gpg_key); $manual" >&2
+        return 0
+    fi
+
+    # GitHub refuses a second copy of the same primary key, so remove the old copy first.
+    local id
+    for id in $ids; do
+        gh api -X DELETE "user/gpg_keys/$id" >/dev/null || {
+            echo "Warning: could not remove the old key from GitHub; $manual" >&2
+            return 0
+        }
+    done
+
+    if gh api user/gpg_keys -F "armored_public_key=@$new_key" >/dev/null; then
+        echo "Uploaded the updated public key to GitHub"
+        return 0
+    fi
+    echo "Warning: upload to GitHub failed; $manual" >&2
+    # Put the previous key back so existing commits keep showing "Verified".
+    if [[ -n "$ids" ]] && gh api user/gpg_keys -F "armored_public_key=@$old_key" >/dev/null 2>&1; then
+        echo "Restored the previous public key on GitHub" >&2
+    fi
+}
+
 enroll_machine() {
     local machine="$1"
     local os_name="$2"
@@ -136,7 +174,10 @@ enroll_machine() {
     [[ "$primary_secret_count" -eq 1 ]] ||
         die "Primary backup does not contain only the expected primary private key"
 
-    local before subkey exported
+    local before subkey exported old_public
+    # Keep the pre-enrollment public key in case the GitHub upload needs rolling back.
+    old_public="$(mktemp "${TMPDIR:-/tmp}/gpg-public-old.XXXXXX")"
+    gpg_run "$directory" --armor --export "$primary" >"$old_public"
     before="$(gpg_run "$directory" --with-colons --with-fingerprint --list-keys 2>/dev/null |
         awk -F: '$1=="fpr"{print $10}')"
     gpg_run "$directory" --pinentry-mode loopback --passphrase '' \
@@ -159,6 +200,8 @@ enroll_machine() {
     rm -f "$exported"
     remove_keyring "$directory"
     echo "Enrolled $machine $subkey"
+    upload_public_key "$primary" "$BUNDLES/public.asc" "$old_public"
+    rm -f "$old_public"
     echo "Commit and push the updated registry, public key, and encrypted bundle before enrolling another machine."
 }
 
