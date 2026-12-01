@@ -64,7 +64,4 @@ secrets/
 *.orig
 
 # Only encrypted machine subkey bundles and the public key belong in Git.
-home/.chezmoitemplates/gpg-keys/*
-!home/.chezmoitemplates/gpg-keys/*.asc.age
-!home/.chezmoitemplates/gpg-keys/public.asc
 .gpg-enrollment.lock/
