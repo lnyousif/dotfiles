@@ -149,7 +149,7 @@ validate_bundle() {
     remove_keyring "$directory"
 }
 
-GITHUB_TOKEN_ENTRY="Development/github-gpg-token"
+GITHUB_TOKEN_ENTRY="Secrets/github-token"
 
 # Prints the GitHub token stored as the password of $GITHUB_TOKEN_ENTRY in KeePassXC.
 read_github_token() {
