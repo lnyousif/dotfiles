@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 
+set +x  # Never trace the KeePassXC password or GitHub authorization header.
 set -euo pipefail
 
 # Handle BASH_SOURCE not being set in certain contexts (e.g., command substitution)
@@ -158,9 +159,13 @@ read_github_token() {
         return 1
     fi
     local token
-    token="$(chezmoi --source "$REPO" execute-template "{{ (keepassxc \"$GITHUB_TOKEN_ENTRY\").Password }}")" || token=""
+    token="$(chezmoi --source "$REPO" execute-template "{{ (keepassxc \"$GITHUB_TOKEN_ENTRY\").Password | trim }}")" || token=""
     if [[ -z "$token" ]]; then
         echo "ERROR: GitHub token is missing: store a token with the admin:gpg_key scope as the password of KeePassXC entry $GITHUB_TOKEN_ENTRY" >&2
+        return 1
+    fi
+    if [[ "$token" == *[[:space:]]* || "$token" == *[[:cntrl:]]* ]]; then
+        echo "ERROR: Store only the token in the Password field of $GITHUB_TOKEN_ENTRY" >&2
         return 1
     fi
     printf '%s' "$token"
@@ -172,52 +177,139 @@ read_github_token() {
 github_api() {
     local method="$1" path="$2" response status
     shift 2
-    response="$(curl -sS -w '\n%{http_code}' -X "$method" \
+    response="$(curl -q -sS -w '\n%{http_code}' -X "$method" \
         -H "Accept: application/vnd.github+json" \
         -H "X-GitHub-Api-Version: 2022-11-28" \
         -H @<(printf 'Authorization: Bearer %s\n' "$token") \
         "https://api.github.com/$path" "$@")" || return 1
     status="${response##*$'\n'}"
     response="${response%$'\n'*}"
-    if [[ "$status" != 2* ]]; then
+    if [[ "$status" == 401 ]]; then
+        echo "ERROR: GitHub rejected the token from $GITHUB_TOKEN_ENTRY (HTTP 401). Check the saved password and token expiry." >&2
+        return 1
+    elif [[ "$status" != 2* ]]; then
         echo "GitHub API $method $path failed (HTTP $status): $response" >&2
         return 1
     fi
     printf '%s' "$response"
 }
 
-# Replace the GitHub copy of the public key so commits signed by new subkeys show "Verified".
-# Errors are reported but never fail enrollment; the upload can be retried on its own.
-upload_public_key() {
-    local retry="public key not uploaded to GitHub; retry with: scripts/gpg-machines.sh upload-public-key"
-    local primary token public_key keys old_ids old_raw id
-    primary="$(jq -r '.gpgSigning.primaryFingerprint' "$REGISTRY")"
-    token="$(read_github_token)" || { echo "ERROR: $retry" >&2; return 0; }
-    public_key="$(render_template_file "$BUNDLES/public.asc")"
-    [[ -n "$public_key" ]] || { echo "ERROR: rendered public.asc is empty; $retry" >&2; return 0; }
+# Inspect the actual armor without importing anything into the user's keyring.
+public_key_subkeys() {
+    local armor="$1" primary="$2"
+    [[ "$armor" == "-----BEGIN PGP PUBLIC KEY BLOCK-----"* ]] || return 1
+    gpg --batch --with-colons --with-fingerprint --with-subkey-fingerprint \
+        --list-options show-unusable-subkeys --show-keys <<<"$armor" |
+        awk -F: -v primary="$primary" '
+            $1=="sec" || $1=="ssb" {bad=1}
+            $1=="pub" || $1=="sub" {type=$1; next}
+            $1=="fpr" && type=="pub" {count++; if ($10!=primary) bad=1; type=""}
+            $1=="fpr" && type=="sub" {print $10; type=""}
+            END {if (bad || count!=1 || type!="") exit 1}
+        '
+}
 
-    # GitHub identifies a GPG key by the last 16 hex digits of the primary fingerprint.
-    keys="$(github_api GET user/gpg_keys)" || { echo "ERROR: $retry" >&2; return 0; }
-    old_ids="$(jq -r --arg key_id "${primary: -16}" '.[] | select(.key_id == $key_id) | .id' <<<"$keys")"
-    old_raw="$(jq -r --arg key_id "${primary: -16}" 'first(.[] | select(.key_id == $key_id) | .raw_key) // empty' <<<"$keys")"
-
-    # GitHub refuses a second copy of the same primary key, so remove the old copy first.
-    for id in $old_ids; do
-        github_api DELETE "user/gpg_keys/$id" >/dev/null || { echo "ERROR: $retry" >&2; return 0; }
+# Match only this primary. Never treat a failed lookup as an empty account.
+github_public_key() {
+    local primary="$1" keys page=1 match
+    while true; do
+        keys="$(github_api GET "user/gpg_keys?per_page=100&page=$page")" || return 1
+        match="$(jq -r --arg id "${primary: -16}" '
+            if type != "array" then error("Invalid GitHub key list") else . end |
+            map(select(.key_id == $id)) |
+            if length > 1 then error("Ambiguous GitHub key ID") else .[0] // empty end
+        ' <<<"$keys")" || return 1
+        if [[ -n "$match" ]]; then
+            printf '%s' "$match"
+            return 0
+        fi
+        jq -e 'length == 100' <<<"$keys" >/dev/null || return 0
+        page=$((page + 1))
     done
+}
 
-    if jq -n --arg key "$public_key" '{armored_public_key: $key}' |
-        github_api POST user/gpg_keys --data-binary @- >/dev/null; then
-        echo "Uploaded the updated public key to GitHub"
-        return 0
-    fi
-    echo "ERROR: $retry" >&2
+# GitHub's subkey IDs and the fingerprints in its backup must agree.
+github_subkeys() {
+    local key="$1" primary="$2" raw fingerprints
+    raw="$(jq -er '.raw_key | select(type=="string" and length>0)' <<<"$key")" || return 1
+    fingerprints="$(public_key_subkeys "$raw" "$primary")" || return 1
+    jq -e --arg fingerprints "$fingerprints" '
+        (.subkeys | map(.key_id | ascii_upcase) | sort) ==
+        ($fingerprints | split("\n") | map(.[-16:]) | sort)
+    ' <<<"$key" >/dev/null || return 1
+    printf '%s' "$fingerprints"
+}
 
-    # Put GitHub's previous copy back so existing commits keep showing "Verified".
-    if [[ -n "$old_raw" ]] && jq -n --arg key "$old_raw" '{armored_public_key: $key}' |
-        github_api POST user/gpg_keys --data-binary @- >/dev/null; then
-        echo "Restored the previous public key on GitHub" >&2
+require_subkeys() {
+    local expected="$1" actual="$2" fingerprint
+    while IFS= read -r fingerprint; do
+        [[ -n "$fingerprint" ]] || continue
+        if ! grep -Fqx -- "$fingerprint" <<<"$actual"; then
+            echo "ERROR: $3 is missing subkey $fingerprint" >&2
+            return 1
+        fi
+    done <<<"$expected"
+}
+
+# Upload errors are nonfatal during enrollment, but explicit retries return failure.
+upload_public_key() {
+    local primary token public_key proposed registered old old_raw previous id backup_dir backup current actual
+    primary="$(jq -er '.gpgSigning.primaryFingerprint' "$REGISTRY")" || return 1
+    token="$(read_github_token)" || return 1
+    public_key="$(render_template_file "$BUNDLES/public.asc")" || return 1
+    proposed="$(public_key_subkeys "$public_key" "$primary")" || {
+        echo "ERROR: Invalid public.asc or wrong primary fingerprint" >&2
+        return 1
+    }
+    registered="$(jq -er '.gpgSigning.machines[].fingerprint' "$REGISTRY")" || return 1
+    require_subkeys "$registered" "$proposed" "public.asc" || return 1
+
+    old="$(github_public_key "$primary")" || return 1
+    if [[ -n "$old" ]]; then
+        previous="$(github_subkeys "$old" "$primary")" || {
+            echo "ERROR: Cannot validate GitHub's existing public key; refusing deletion" >&2
+            return 1
+        }
+        require_subkeys "$previous" "$proposed" "public.asc" || return 1
+        old_raw="$(jq -er '.raw_key' <<<"$old")" || return 1
+        if [[ "${old_raw//$'\r'/}" == "${public_key//$'\r'/}" ]]; then
+            echo "GitHub public key already verified"
+            return 0
+        fi
+
+        id="$(jq -er '.id | select(type=="number" and .>0)' <<<"$old")" || return 1
+        backup_dir="$HOME/.config/chezmoi/gpg-backups"
+        mkdir -p "$backup_dir" || return 1
+        backup="$(mktemp "$backup_dir/$primary-$id.XXXXXX")" || return 1
+        printf '%s\n' "$old_raw" >"$backup" && cmp -s "$backup" - <<<"$old_raw" || {
+            echo "ERROR: Could not save GitHub public key; refusing deletion" >&2
+            return 1
+        }
+        echo "Previous GitHub public key saved to $backup"
+        github_api DELETE "user/gpg_keys/$id" >/dev/null || return 1
     fi
+
+    if ! jq -n --arg key "$public_key" '{armored_public_key: $key}' |
+        github_api POST user/gpg_keys --data-binary @- >/dev/null; then
+        if [[ -n "$old" ]]; then
+            if jq -Rs '{armored_public_key: .}' "$backup" |
+                github_api POST user/gpg_keys --data-binary @- >/dev/null; then
+                echo "Restored the previous public key on GitHub" >&2
+            else
+                echo "ERROR: Restore failed. Recover the previous key from $backup" >&2
+            fi
+        fi
+        return 1
+    fi
+
+    # Read back GitHub's copy. An uncertain result is not permission to delete again.
+    current="$(github_public_key "$primary")" || return 1
+    actual="$(github_subkeys "$current" "$primary")" || {
+        echo "ERROR: Could not verify the uploaded GitHub public key" >&2
+        return 1
+    }
+    require_subkeys "$proposed" "$actual" "GitHub's uploaded key" || return 1
+    echo "Uploaded and verified the updated public key on GitHub"
 }
 
 public_subkeys() {
@@ -321,7 +413,7 @@ enroll_machine() {
     rm -f "$exported"
     remove_keyring "$directory"
     echo "Enrolled $machine $subkey"
-    upload_public_key
+    upload_public_key || echo "ERROR: GitHub upload failed or unverified; retry with: scripts/gpg-machines.sh upload-public-key" >&2
     echo "Commit and push the updated registry, public key, and encrypted bundle before enrolling another machine."
 }
 
@@ -490,6 +582,7 @@ Usage:
   gpg-machines.sh list
   gpg-machines.sh setup-machine --machine MACHINE
   gpg-machines.sh import-machine --machine MACHINE
+  gpg-machines.sh check-token
   gpg-machines.sh upload-public-key
 
 If MACHINE is already registered for another OS, setup/import automatically
@@ -505,6 +598,13 @@ main() {
     require_tools
 
     local command="$1"
+    if [[ "$command" == "check-token" ]]; then
+        local token login
+        token="$(read_github_token)" || return 1
+        login="$(github_api GET user | jq -er '.login | select(type=="string" and length>0)')" || return 1
+        echo "GitHub authenticated as $login using $GITHUB_TOKEN_ENTRY"
+        return 0
+    fi
     if [[ "$command" == "list" ]]; then
         list_machines
         return 0

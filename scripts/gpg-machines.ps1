@@ -249,7 +249,7 @@ function Validate-Bundle([byte[]] $Data, [string] $Primary, [string] $Subkey) {
     }
 }
 
-$GitHubTokenEntry = "Development/github-gpg-token"
+$GitHubTokenEntry = "Secrets/github-token"
 
 # Returns the GitHub token stored as the password of $GitHubTokenEntry in KeePassXC, or $null.
 function Get-GitHubToken {
@@ -257,24 +257,86 @@ function Get-GitHubToken {
         Write-Error "KEEPASSXC_PASSPHRASE is not set, so the GitHub token ($GitHubTokenEntry) cannot be read from KeePassXC" -ErrorAction Continue
         return $null
     }
-    $token = (& chezmoi --source $Repo execute-template "{{ (keepassxc `"$GitHubTokenEntry`").Password }}" | Out-String).Trim()
+    $token = (& chezmoi --source $Repo execute-template "{{ (keepassxc `"$GitHubTokenEntry`").Password | trim }}" | Out-String).Trim()
     if ($LASTEXITCODE -ne 0 -or -not $token) {
         Write-Error "GitHub token is missing: store a token with the admin:gpg_key scope as the password of KeePassXC entry $GitHubTokenEntry" -ErrorAction Continue
         return $null
     }
+    if ($token -match '[\s\p{Cc}]') {
+        Stop-WithError "Store only the token in the Password field of $GitHubTokenEntry"
+    }
     return $token
 }
 
-# Replace the GitHub copy of the public key so commits signed by new subkeys show "Verified".
-# Errors are reported but never fail enrollment; the upload can be retried on its own.
-function Publish-PublicKey {
-    $retry = "public key not uploaded to GitHub; retry with: scripts/gpg-machines.ps1 upload-public-key"
-    $primary = (Get-Registry).gpgSigning.primaryFingerprint
-    $token = Get-GitHubToken
-    if (-not $token) { Write-Error $retry -ErrorAction Continue; return }
+# Inspect the actual armor without importing anything into the user's keyring.
+function Get-PublicKeySubkeys([string] $Armor, [string] $Primary) {
+    if (-not $Armor.StartsWith("-----BEGIN PGP PUBLIC KEY BLOCK-----")) {
+        Stop-WithError "Expected an armored public key"
+    }
+    $lines = $Armor | & $script:GpgExecutable --batch --with-colons --with-fingerprint --with-subkey-fingerprint --list-options show-unusable-subkeys --show-keys
+    if ($LASTEXITCODE -ne 0) { Stop-WithError "Invalid public key" }
+    $type = ""
+    $count = 0
+    foreach ($line in $lines) {
+        $cols = $line -split ":"
+        if ($cols[0] -in @("sec", "ssb")) { Stop-WithError "Unexpected secret key" }
+        if ($cols[0] -in @("pub", "sub")) {
+            $type = $cols[0]
+        } elseif ($cols[0] -eq "fpr" -and $type) {
+            if ($type -eq "pub") {
+                $count++
+                if ($cols[9] -ne $Primary) { Stop-WithError "Wrong primary fingerprint" }
+            } else {
+                $cols[9]
+            }
+            $type = ""
+        }
+    }
+    if ($count -ne 1 -or $type) { Stop-WithError "Expected one complete public key" }
+}
 
-    $publicKey = (Get-Content -Raw (Join-Path $Bundles "public.asc") | & chezmoi --source $Repo execute-template | Out-String)
-    if (-not $publicKey.Trim()) { Write-Error "Rendered public.asc is empty; $retry" -ErrorAction Continue; return }
+function Get-GitHubPublicKey([string] $Api, [hashtable] $Headers, [string] $Primary) {
+    $keyId = $Primary.Substring($Primary.Length - 16)
+    $page = 1
+    do {
+        $keys = Invoke-RestMethod -Headers $Headers -Uri "${Api}?per_page=100&page=$page"
+        if ($keys -isnot [array]) { Stop-WithError "Invalid GitHub key list" }
+        $found = @($keys | Where-Object { $_.key_id -eq $keyId })
+        if ($found.Count -gt 1) { Stop-WithError "Ambiguous GitHub key ID" }
+        if ($found.Count) { return $found[0] }
+        $page++
+    } while ($keys.Count -eq 100)
+}
+
+# GitHub's subkey IDs and the fingerprints in its backup must agree.
+function Get-GitHubSubkeys($Key, [string] $Primary) {
+    if (-not $Key.raw_key -or $Key.subkeys -isnot [array]) {
+        Stop-WithError "Cannot validate GitHub's public key"
+    }
+    $fingerprints = @(Get-PublicKeySubkeys $Key.raw_key $Primary)
+    $ids = @($fingerprints | ForEach-Object { $_.Substring($_.Length - 16) } | Sort-Object)
+    $listed = @($Key.subkeys | ForEach-Object { $_.key_id } | Sort-Object)
+    if (($ids -join ",") -ne ($listed -join ",")) {
+        Stop-WithError "GitHub's subkey list differs from its public key"
+    }
+    return $fingerprints
+}
+
+# Upload errors are nonfatal during enrollment, but explicit retries return failure.
+function Publish-PublicKey {
+    $state = Get-Registry
+    $primary = $state.gpgSigning.primaryFingerprint
+    $token = Get-GitHubToken
+    if (-not $token) { Stop-WithError "GitHub token unavailable" }
+
+    $publicKey = (Get-Content -Raw (Join-Path $Bundles "public.asc") | & chezmoi --source $Repo execute-template | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0) { Stop-WithError "Could not render public.asc" }
+    $proposed = @(Get-PublicKeySubkeys $publicKey $primary)
+    foreach ($machine in $state.gpgSigning.machines.PSObject.Properties) {
+        if ($machine.Value.fingerprint -notin $proposed) {
+            Stop-WithError "public.asc is missing the subkey for $($machine.Name)"
+        }
+    }
 
     $api = "https://api.github.com/user/gpg_keys"
     $headers = @{
@@ -282,33 +344,55 @@ function Publish-PublicKey {
         Accept                 = "application/vnd.github+json"
         "X-GitHub-Api-Version" = "2022-11-28"
     }
-    $uploaded = $false
-    $oldKeys = @()
-    try {
-        # GitHub identifies a GPG key by the last 16 hex digits of the primary fingerprint.
-        $keyId = $primary.Substring($primary.Length - 16)
-        $oldKeys = @(Invoke-RestMethod -Headers $headers -Uri $api | Where-Object { $_.key_id -eq $keyId })
-
-        # GitHub refuses a second copy of the same primary key, so remove the old copy first.
-        foreach ($key in $oldKeys) {
-            Invoke-RestMethod -Method Delete -Headers $headers -Uri "$api/$($key.id)" | Out-Null
+    $old = Get-GitHubPublicKey $api $headers $primary
+    if ($old) {
+        foreach ($fingerprint in (Get-GitHubSubkeys $old $primary)) {
+            if ($fingerprint -notin $proposed) {
+                Stop-WithError "public.asc is missing GitHub subkey $fingerprint; refusing deletion"
+            }
         }
+        if ($old.raw_key.Trim().Replace("`r", "") -ceq $publicKey.Replace("`r", "")) {
+            Write-Output "GitHub public key already verified"
+            return
+        }
+
+        if ($old.id -notmatch '^[1-9][0-9]*$') { Stop-WithError "Invalid GitHub key ID" }
+        $backupDir = Join-Path $HOME ".config/chezmoi/gpg-backups"
+        [void][System.IO.Directory]::CreateDirectory($backupDir)
+        $backup = Join-Path $backupDir "$primary-$($old.id)-$([guid]::NewGuid()).asc"
+        [System.IO.File]::WriteAllText($backup, $old.raw_key, [System.Text.UTF8Encoding]::new($false))
+        if ([System.IO.File]::ReadAllText($backup) -cne $old.raw_key) {
+            Stop-WithError "Could not save GitHub public key; refusing deletion"
+        }
+        Write-Output "Previous GitHub public key saved to $backup"
+        Invoke-RestMethod -Method Delete -Headers $headers -Uri "$api/$($old.id)" | Out-Null
+    }
+
+    try {
         $body = @{ armored_public_key = $publicKey } | ConvertTo-Json
         Invoke-RestMethod -Method Post -Headers $headers -Uri $api -Body $body -ContentType "application/json" | Out-Null
-        $uploaded = $true
-        Write-Output "Uploaded the updated public key to GitHub"
     } catch {
-        Write-Error "GitHub API request failed: $($_.Exception.Message); $retry" -ErrorAction Continue
+        if ($old) {
+            try {
+                $body = @{ armored_public_key = [System.IO.File]::ReadAllText($backup) } | ConvertTo-Json
+                Invoke-RestMethod -Method Post -Headers $headers -Uri $api -Body $body -ContentType "application/json" | Out-Null
+                Write-Warning "Restored the previous public key on GitHub"
+            } catch {
+                Write-Warning "Restore failed. Recover the previous key from $backup"
+            }
+        }
+        throw
     }
 
-    # Put GitHub's previous copy back so existing commits keep showing "Verified".
-    if (-not $uploaded -and $oldKeys.Count -gt 0) {
-        try {
-            $body = @{ armored_public_key = $oldKeys[0].raw_key } | ConvertTo-Json
-            Invoke-RestMethod -Method Post -Headers $headers -Uri $api -Body $body -ContentType "application/json" | Out-Null
-            Write-Warning "Restored the previous public key on GitHub"
-        } catch { }
+    # Read back GitHub's copy. An uncertain result is not permission to delete again.
+    $current = Get-GitHubPublicKey $api $headers $primary
+    $actual = @(Get-GitHubSubkeys $current $primary)
+    foreach ($fingerprint in $proposed) {
+        if ($fingerprint -notin $actual) {
+            Stop-WithError "GitHub's uploaded key is missing subkey $fingerprint"
+        }
     }
+    Write-Output "Uploaded and verified the updated public key on GitHub"
 }
 
 function Assert-PublicSubkeysPreserved([string] $Directory, [string] $NewSubkey, [object] $State) {
@@ -399,7 +483,11 @@ function Enroll-Machine([string] $Machine, [string] $OsName) {
         Save-Registry $state
 
         Write-Output "Enrolled $Machine $subkey"
-        Publish-PublicKey
+        try {
+            Publish-PublicKey
+        } catch {
+            Write-Warning "GitHub upload failed or unverified: $_. Retry with: scripts/gpg-machines.ps1 upload-public-key"
+        }
         Write-Output "Commit and push the updated registry, public key, and encrypted bundle before enrolling another machine."
     } finally {
         Remove-Keyring $directory
@@ -555,6 +643,7 @@ function Show-Usage {
     Write-Output "  gpg-machines.ps1 list"
     Write-Output "  gpg-machines.ps1 setup-machine --machine MACHINE"
     Write-Output "  gpg-machines.ps1 import-machine --machine MACHINE"
+    Write-Output "  gpg-machines.ps1 check-token"
     Write-Output "  gpg-machines.ps1 upload-public-key"
     Write-Output ""
     Write-Output "If MACHINE is already registered for another OS, setup/import automatically"
@@ -570,6 +659,21 @@ if ($args.Count -eq 0) {
 }
 
 $command = $args[0]
+if ($command -eq "check-token") {
+    $token = Get-GitHubToken
+    if (-not $token) { exit 1 }
+    try {
+        $account = Invoke-RestMethod -Uri "https://api.github.com/user" -Headers @{ Authorization = "Bearer $token" }
+        if (-not $account.login) { Stop-WithError "Missing GitHub login" }
+        Write-Output "GitHub authenticated as $($account.login) using $GitHubTokenEntry"
+    } catch {
+        if ($_.Exception.Response.StatusCode -eq 401) {
+            Stop-WithError "GitHub rejected the token from $GitHubTokenEntry (HTTP 401). Check the saved password and token expiry."
+        }
+        Stop-WithError "Could not verify GitHub authentication using $GitHubTokenEntry"
+    }
+    exit 0
+}
 if ($command -eq "list") {
     Show-Machines
     exit 0
