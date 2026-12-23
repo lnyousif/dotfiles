@@ -4,6 +4,7 @@ packages:
       brews:
         - python
         - git-lfs
+        - gh
         - gnupg
         - jq
         - nvm

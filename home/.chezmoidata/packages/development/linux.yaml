@@ -2,6 +2,7 @@ packages:
   development:
     linux:
       brews:
+        - gh
         - gnupg
         - python
         - jq

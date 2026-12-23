@@ -143,8 +143,11 @@
 
 [include]
     path = ~/.config/git/signing/gitconfig
+{{- end }}
+{{- if lookPath "gh" }}
+
 [credential "https://github.com"]
-       helper = !/home/laith/.local/bin/gh auth git-credential
+    helper = !gh auth git-credential
 [credential "https://gist.github.com"]
-       helper = !/home/laith/.local/bin/gh auth git-credential
+    helper = !gh auth git-credential
 {{- end }}

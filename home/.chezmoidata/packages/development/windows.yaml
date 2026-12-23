@@ -2,6 +2,7 @@ packages:
   development:
     windows:
       winget:
+        - GitHub.cli
         - GnuPG.Gpg4win
         - Python.Python.3.12
         - Microsoft.VisualStudioCode
