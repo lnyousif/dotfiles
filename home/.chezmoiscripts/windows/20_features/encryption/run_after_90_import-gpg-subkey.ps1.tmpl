@@ -1,0 +1,28 @@
+{{- $id := default "" (get . "machineID") -}}
+{{- if and .setups.development .features.encryption (not .features.codespace) (not .features.ephemeral) (not (empty $id)) -}}
+$ErrorActionPreference = "Stop"
+$script = Join-Path '{{ .chezmoi.sourceDir | replace "'" "''" }}' '../scripts/gpg-machines.ps1'
+& $script setup-machine --machine {{ $id | quote }}
+if ($LASTEXITCODE -ne 0) { throw "GPG subkey import failed" }
+{{ if not (hasKey .gpgSigning.machines $id) -}}
+# Reload the registry written after this apply loaded its template data.
+$target = Join-Path '{{ .chezmoi.destDir | replace "'" "''" }}' '.config/git/signing/gitconfig'
+$catArgs = @(
+    'cat'
+    {{ if .chezmoi.configFile }}'--config', '{{ .chezmoi.configFile | replace "'" "''" }}'{{ end }}
+    '--source', '{{ .chezmoi.workingTree | replace "'" "''" }}'
+    '--destination', '{{ .chezmoi.destDir | replace "'" "''" }}'
+    $target
+)
+$lines = & '{{ .chezmoi.executable | replace "'" "''" }}' @catArgs
+if ($LASTEXITCODE -ne 0 -or -not $lines) { throw "Failed to render Git signing config" }
+[void][System.IO.Directory]::CreateDirectory((Split-Path $target))
+$rendered = "$target.$([System.IO.Path]::GetRandomFileName())"
+try {
+    [System.IO.File]::WriteAllText($rendered, ($lines -join "`n"), [System.Text.UTF8Encoding]::new($false))
+    Move-Item -LiteralPath $rendered -Destination $target -Force
+} finally {
+    if (Test-Path -LiteralPath $rendered) { Remove-Item -LiteralPath $rendered }
+}
+{{ end -}}
+{{- end }}
