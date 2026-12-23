@@ -20,3 +20,10 @@ export FZF_CTRL_T_COMMAND="$FZF_DEFAULT_COMMAND"
 
 # 2. Use bat for fzf preview window
 export FZF_DEFAULT_OPTS="--ansi --preview 'bat --color=always --style=numbers --line-range :500 {}'"
+
+export PNPM_HOME="$HOME/.local/share/pnpm"
+case ":$PATH:" in
+  ":$PNPM_HOME/bin:"*) ;;
+  *) export PATH="$PNPM_HOME/bin:$PATH" ;;
+esac
+
