@@ -10,7 +10,7 @@ NC="\033[0m" # No Color
 
 # Function to log messages with color
 log() {
-  echo -e "${BLUE}[SSH SETUP]${NC} $1"
+  echo -e "${BLUE}[SSH SETUP] [node]${NC} $1"
 }
 
 log "Setting up SSH authorized keys..."
@@ -24,7 +24,11 @@ chmod 700 "$HOME/.ssh"
 SSH_KEY="$(printf '%s' "{{ includeTemplate "network/node_key" . }}")"
 
 if [ -z "$SSH_KEY" ]; then
-  log "${YELLOW}Warning: No SSH key found in Chezmoi data. Skipping.${NC}"
+  {{ if not (env "KEEPASSXC_PASSPHRASE") -}}
+  log "${YELLOW}Warning: KEEPASSXC_PASSPHRASE is not set. Skipping.${NC}"
+  {{ else -}}
+  log "${YELLOW}Warning: SSH public key is missing or empty. Check encrypted_id_ed25519_homelab.pub in KeePassXC entry Keys/chezmoi-homelab-node. Skipping.${NC}"
+  {{ end -}}
   exit 0
 fi
 
