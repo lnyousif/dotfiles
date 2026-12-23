@@ -17,6 +17,10 @@
       "agawam-fedora-macmini-linux": {
         "os": "linux",
         "fingerprint": "6F79C23694950BD32B4FD4ECC9D6FBECE1B92503"
+      },
+      "fedora-bp-agawam-linux": {
+        "os": "linux",
+        "fingerprint": "1471DE964FE29817BCFFCF6BF2A0EAEAEC7534FC"
       }
     }
   }
