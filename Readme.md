@@ -13,12 +13,18 @@ This repository contains personal dotfiles and configuration files, managed usin
 
 ## Quick Start
 
-### 🚀 One-Line Install
+### 🚀 Quick Install
 
 #### macOS & Linux
 
 ```bash
-sh -c "$(curl -fsLS get.chezmoi.io/lb)" -- init --apply lnyousif
+installer=$(curl -fsSL https://get.chezmoi.io/lb) &&
+sh -c "$installer" -- -b "$HOME/.local/bin" init --apply https://github.com/lnyousif/dotfiles.git && (
+    cd "$("$HOME/.local/bin/chezmoi" source-path)" && source "$HOME/.myscripts/_extra" &&
+    if [[ $(git config --get remote.origin.url) == https://github.com/lnyousif/dotfiles.git ]]; then
+        toggle_origin_remote
+    fi
+)
 ```
 
 #### Windows (PowerShell as Administrator)

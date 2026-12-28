@@ -10,6 +10,7 @@ win-install.ps1
 .myscripts/bin/my_chezmoi_keepassxc.sh
 {{ else }}
 .myscripts/bin/my_chezmoi_keepassxc.cmd
+.myscripts/_functions.ps1
 {{ end }}
 
 {{ if eq .features.encryption false }}

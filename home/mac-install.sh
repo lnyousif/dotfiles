@@ -53,27 +53,16 @@ install_dependencies() {
     fi
 }
 
-# Function to switch git remote between HTTPS and SSH
+# Switch only the dotfiles HTTPS origin after a successful apply.
 switch_git_remote() {
-    # `chezmoi cd` opens an interactive subshell, so cd into the working tree instead
-    cd "$(chezmoi source-path)" || error_exit "Could not cd into chezmoi source"
+    local source_dir current_url ssh_url
+    source_dir=$(chezmoi source-path) || error_exit "Could not find chezmoi source"
+    current_url=$(git -C "$source_dir" config --local --get remote.origin.url) || return 0
 
-    echo "Toggling origin remote between HTTPS and SSH..."
-    # Raw config value: `get-url` would apply any url.*.insteadOf rewrite
-    current_url=$(git config --get remote.origin.url)
-
-    if [[ $current_url == https://* ]]; then
-        # https://github.com/user/repo.git -> git@github.com:user/repo.git
-        ssh_url=$(echo "$current_url" | sed -E 's|^https://([^/]+)/|git@\1:|')
-        git remote set-url origin "$ssh_url"
+    if [[ $current_url =~ ^https://(lnyousif@)?github\.com/lnyousif/dotfiles(\.git)?$ ]]; then
+        ssh_url="git@github.com:lnyousif/dotfiles.git"
+        git -C "$source_dir" remote set-url origin "$ssh_url" || error_exit "Failed to switch origin to SSH"
         echo "Origin remote switched to SSH: $ssh_url"
-    elif [[ $current_url == git@* ]]; then
-        # git@github.com:user/repo.git -> https://github.com/user/repo.git
-        https_url=$(echo "$current_url" | sed -E 's|^git@([^:]+):|https://\1/|')
-        git remote set-url origin "$https_url"
-        echo "Origin remote switched to HTTPS: $https_url"
-    else
-        echo "Origin remote URL format not recognized. No changes made."
     fi
 }
 
@@ -101,6 +90,7 @@ main() {
     # Initialize and apply chezmoi
     echo "Initializing chezmoi..."
     chezmoi init https://github.com/lnyousif/dotfiles.git --apply || error_exit "Failed to initialize and apply chezmoi"
+    switch_git_remote
 
     # Perform macOS specific post-installation tasks
     if [ -f "$HOME/.macos" ]; then
@@ -112,11 +102,6 @@ main() {
     echo "✅ Dotfiles setup complete!"
     echo "   Backup of previous configuration saved to: $BACKUP_DIR"
     echo "======================================================"
-
-    # Switch git remote between HTTPS and SSH
-    echo "Switching git remote between HTTPS and SSH..."
-    switch_git_remote
-
 }
 
 # Run the main function

@@ -1,3 +1,94 @@
+# Lists personal functions and their descriptions.
+function myf() {
+    awk '
+        /^# / && !description { description = substr($0, 3); next }
+        /^(function[[:space:]]+)?[[:alnum:]_-]+\(\)/ {
+            name = ($1 == "function" ? $2 : $1)
+            sub(/\(\).*/, "", name)
+            printf "%-24s %s\n", name, description
+        }
+        /^[^#]/ { description = "" }
+    ' "$HOME/.myscripts/_functions" "$HOME/.myscripts/_extra"
+}
+
+# Lists active personal aliases and their descriptions.
+function mya() {
+    local name description
+    awk -F= '/^[[:space:]]*alias / {
+        sub(/^[[:space:]]*/, "")
+        name = substr($1, 7)
+        if (!sub(/^.*[[:space:]]+# /, "")) sub(/^[^=]*=/, "")
+        print name, $0
+    }' "$HOME/.myscripts/_aliases" |
+    while read -r name description; do
+        alias "$name" >/dev/null 2>&1 || continue
+        printf "%-24s %s\n" "$name" "$description"
+    done
+}
+
+# Shows local IPv4 addresses and the public IP reported by ipify.
+function myip() {
+    local public_ip
+    echo "Local IPs:"
+    if command -v ip >/dev/null 2>&1; then
+        ip -o -4 addr show scope global | awk '{sub(/\/.*/, "", $4); print "  " $2, $4}'
+    else
+        ifconfig | awk '/^[^[:space:]]/ {iface = $1} $1 == "inet" && $2 !~ /^127\./ {print "  " iface, $2}'
+    fi
+    public_ip=$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null) || public_ip=unavailable
+    echo "Public IP: $public_ip"
+}
+
+# Lists PATH entries in search order.
+function mypath() {
+    printf '%s\n' "$PATH" | tr ':' '\n'
+}
+
+# Shows the configured Git signing key and registered machines.
+function mygpg() {
+    local signing_key
+    signing_key=$(git config --get user.signingkey) || signing_key="not configured"
+    echo "Git signing key: $signing_key"
+    chezmoi execute-template 'Machine: {{ if .machineID }}{{ .machineID }}{{ else }}not configured{{ end }}
+{{ range $name, $entry := .gpgSigning.machines }}{{ $name }} ({{ $entry.os }})  {{ $entry.fingerprint }}
+{{ else }}No registered machines.
+{{ end }}'
+}
+
+# Lists SSH agent identities and fingerprints of local public keys.
+function myssh() {
+    local file found=false
+    echo "SSH agent:"
+    ssh-add -l 2>/dev/null || echo "No identities available."
+    echo "Public keys:"
+    if [ -n "${ZSH_VERSION:-}" ]; then setopt localoptions nullglob; fi
+    for file in "$HOME"/.ssh/*.pub; do
+        [ -f "$file" ] || continue
+        found=true
+        printf '%s: ' "${file##*/}"
+        ssh-keygen -lf "$file"
+    done
+    if [ "$found" = false ]; then echo "No public key files found."; fi
+}
+
+# Shows the chezmoi profile, operating system and enabled features.
+function myenv() {
+    chezmoi execute-template 'Profile: {{ .setuptype }}
+OS: {{ .osid }}
+Features:{{ range $name, $enabled := .features }}{{ if $enabled }} {{ $name }}{{ end }}{{ end }}
+'
+}
+
+# Reloads the current shell configuration.
+function reload() {
+    if [ -n "${ZSH_VERSION:-}" ]; then
+        . "${ZDOTDIR:-$HOME}/.zshenv"
+        . "${ZDOTDIR:-$HOME}/.zshrc"
+    else
+        . "$HOME/.bashrc"
+    fi
+}
+
 # Searches history for a string, or lists all history.
 # Syntax: `historysearch <string>`
 function history_search() {

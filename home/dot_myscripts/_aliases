@@ -1,43 +1,23 @@
-# Makes file commands verbose.
-
-alias cp='cp -v';
-alias mv='mv -v';
-
-# Displays drives and space in human readable format.
-
-alias df='df -h'
-
-# Colorizes diff output, if possible.
+# File commands
+alias cp='cp -v'             # Copies files with verbose output.
+alias mv='mv -v'             # Moves files with verbose output.
+alias df='df -h'             # Shows disk space in human-readable units.
 
 if type 'colordiff' &> /dev/null; then
-alias diff='colordiff'
+    alias diff='colordiff'   # Highlights differences between files.
 fi
 
-# Prints disk usage per directory non-recursively, in human readable format.
+alias du='du -h -d1'         # Shows disk usage one directory deep.
+alias mount='mount | column -t'  # Aligns mounted filesystems in columns.
 
-alias du='du -h -d1'
+# Directory listings
+alias ls='ls --color=auto'   # Lists files with automatic coloring.
+alias ll='ls -alF'           # Lists all files with details and type indicators.
+alias la='ls -A'             # Lists hidden files except . and ..
+alias l='ls -CF'             # Lists files in columns with type indicators.
 
-# Makes `mount` command output pretty and with a human readable format.
-
-alias mount='mount | column -t'
-
-alias ls='ls --color=auto'
-alias ll='ls -alF'
-alias la='ls -A'
-alias l='ls -CF'
-
-# General aliases
-
-# -----------------------------------------------------------------------------
-
-# Searches history.
-
-alias h='history_search' # see file `functions`
-alias hs='history_session_search' # see file `functions`
-
-# Sets editors and defaults.
-
-alias edit='micro'
-
-# Add aliases for better workflow
-alias fp='fzf --preview "bat --style=numbers --color=always --line-range :500 {}"'
+# History and editing
+alias h='history_search'     # Searches command history.
+alias hs='history_session_search'  # Searches this session's history.
+alias edit='micro'           # Opens the Micro editor.
+alias fp='fzf --preview "bat --style=numbers --color=always --line-range :500 {}"'  # Finds files with a bat preview.
