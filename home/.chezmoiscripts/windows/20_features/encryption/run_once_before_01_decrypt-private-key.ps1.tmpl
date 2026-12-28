@@ -1,19 +1,33 @@
 # Define the path for the key file
-$keyFilePath = "$HOME\.config\chezmoi\key.txt"
+$keyFilePath = Join-Path $HOME ".config/chezmoi/key.txt"
 
 # Check if the key file does not exist
 if (-Not (Test-Path -Path $keyFilePath)) {
     # Create the directory if it doesn't exist
-    $configDir = "$HOME\.config\chezmoi"
+    $configDir = Split-Path -Parent $keyFilePath
     if (-Not (Test-Path -Path $configDir)) {
         New-Item -ItemType Directory -Path $configDir -Force | Out-Null
     }
 
     # Decrypt the key file
-    $sourceDir = "{{ .chezmoi.sourceDir }}" # Replace with your actual source directory if needed
+    $sourceDir = '{{ .chezmoi.sourceDir | replace "'" "''" }}'
     $encryptedKeyFile = Join-Path -Path $sourceDir -ChildPath "key.txt.age"
 
-    chezmoi age decrypt --output $keyFilePath --passphrase $encryptedKeyFile
+    if ($env:AGE_PASSPHRASE) {
+        # Windows PowerShell defaults to ASCII when piping to native commands.
+        $previousEncoding = $OutputEncoding
+        try {
+            $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+            $env:AGE_PASSPHRASE | chezmoi age decrypt --no-tty --output $keyFilePath --passphrase $encryptedKeyFile
+        } finally {
+            $OutputEncoding = $previousEncoding
+        }
+    } else {
+        chezmoi age decrypt --output $keyFilePath --passphrase $encryptedKeyFile
+    }
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to decrypt age key (wrong passphrase?)"
+    }
 
     # Set permissions on the key file
     icacls $keyFilePath /inheritance:r /grant:r "$($env:USERNAME):(F)" | Out-Null

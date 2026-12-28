@@ -197,49 +197,58 @@
   {{- $currentOS := .chezmoi.os -}}
   {{- $reserved := list "primary" "public" "revocation" -}}
 
-  {{- /* Load the registered machines and keep the ones enrolled for this OS */ -}}
+  {{- /* Load the registered machines for all operating systems */ -}}
   {{- $machines := dict -}}
   {{- $registry := joinPath .chezmoi.sourceDir ".chezmoidata" "gpg-signing.json" -}}
   {{- if stat $registry -}}
     {{- $machines = (include $registry | fromJson).gpgSigning.machines | default dict -}}
   {{- end -}}
-  {{- $sameOS := list -}}
-  {{- range $name, $entry := $machines -}}
-    {{- if eq $entry.os $currentOS -}}
-      {{- $sameOS = append $sameOS $name -}}
-    {{- end -}}
-  {{- end -}}
-
-  {{- /* Keep the previously chosen ID unless it belongs to another OS */ -}}
-  {{- $previous := get . "machineID" | default "" -}}
   {{- if env "CHEZMOI_MACHINE_ID" -}}
     {{- $machineID = env "CHEZMOI_MACHINE_ID" -}}
-  {{- else if $previous -}}
-    {{- $previousEntry := get $machines $previous -}}
-    {{- if or (not $previousEntry) (eq $previousEntry.os $currentOS) -}}
-      {{- $machineID = $previous -}}
-    {{- end -}}
-  {{- end -}}
-
-  {{- if not $machineID -}}
+  {{- else -}}
+    {{- $previous := get . "machineID" | default "" -}}
     {{- $host := regexReplaceAll "[^a-z0-9-]" (.chezmoi.hostname | lower) "-" | trunc 48 | trimAll "-" -}}
-    {{- $newChoice := "<register a new machine>" -}}
-
-    {{- /* Offer the IDs already registered for this OS; preselect one matching the hostname */ -}}
-    {{- $choice := $newChoice -}}
-    {{- if $sameOS -}}
-      {{- $default := $newChoice -}}
-      {{- range $candidate := list $host (printf "%s-%s" $host $currentOS) -}}
-        {{- if has $candidate $sameOS }}{{ $default = $candidate }}{{ end -}}
-      {{- end -}}
-      {{- $choice = promptChoice (printf "GPG machine for this %s install (reuse a registered %s machine, or register a new one)" $currentOS $currentOS) (append $sameOS $newChoice) $default -}}
+    {{- $hostID := printf "%s-%s" $host $currentOS -}}
+    {{- $preferred := $previous | default $host -}}
+    {{- if and (not $previous) (hasKey $machines $hostID) (eq (get $machines $hostID).os $currentOS) -}}
+      {{- $preferred = $hostID -}}
     {{- end -}}
 
-    {{- if ne $choice $newChoice -}}
-      {{- $machineID = $choice -}}
-    {{- else -}}
+    {{- /* Number every registered ID, keeping 0 for a new machine */ -}}
+    {{- $names := keys $machines | sortAlpha -}}
+    {{- $menu := printf "GPG machine for this %s install:\n  0) Set up a new machine" $currentOS -}}
+    {{- $default := 0 | int64 -}}
+    {{- range $i, $name := $names -}}
+      {{- $os := (get $machines $name).os -}}
+      {{- $menu = printf "%s\n  %d) %s (%s)" $menu (add1 $i) $name $os -}}
+      {{- if and (eq $os $currentOS) (eq $name $preferred) -}}
+        {{- $default = add1 $i -}}
+      {{- end -}}
+    {{- end -}}
+
+    {{- $prompt := printf "%s\nSelect a machine number" $menu -}}
+    {{- range until 3 -}}
+      {{- $choice := promptInt $prompt $default -}}
+      {{- if eq $choice 0 -}}
+        {{- break -}}
+      {{- else if or (lt $choice 0) (gt $choice (len $names)) -}}
+        {{- $prompt = printf "Choose a number between 0 and %d" (len $names) -}}
+      {{- else -}}
+        {{- $name := index $names (sub $choice 1) -}}
+        {{- $os := (get $machines $name).os -}}
+        {{- if eq $os $currentOS -}}
+          {{- $machineID = $name -}}
+          {{- break -}}
+        {{- end -}}
+        {{- $prompt = printf "%s is registered for %s. Choose a %s machine or 0 for a new one" $name $os $currentOS -}}
+      {{- end -}}
+      {{- if eq . 2 }}{{ fail "No valid machine number was given" }}{{ end -}}
+    {{- end -}}
+
+    {{- if not $machineID -}}
       {{- /* Suggest <host>-<os>, adding a counter if that name is already taken */ -}}
-      {{- $suggested := printf "%s-%s" $host $currentOS -}}
+      {{- $suggested := $hostID -}}
+      {{- if and $previous (not (hasKey $machines $previous)) }}{{ $suggested = $previous }}{{ end -}}
       {{- range $n := until 8 -}}
         {{- if hasKey $machines $suggested }}{{ $suggested = printf "%s-%s-%d" $host $currentOS (add $n 2) }}{{ end -}}
       {{- end -}}

@@ -1,7 +1,15 @@
 #!/bin/sh
+set -eu
 
-if [ ! -f "${HOME}/.config/chezmoi/key.txt" ]; then
-    mkdir -p "${HOME}/.config/chezmoi"
-    chezmoi age decrypt --output "${HOME}/.config/chezmoi/key.txt" --passphrase "{{ .chezmoi.sourceDir }}/key.txt.age"
-    chmod 600 "${HOME}/.config/chezmoi/key.txt"
+key_file="${HOME}/.config/chezmoi/key.txt"
+encrypted_key="{{ .chezmoi.sourceDir }}/key.txt.age"
+
+if [ ! -f "${key_file}" ]; then
+    mkdir -p "$(dirname "${key_file}")"
+    if [ -n "${AGE_PASSPHRASE:-}" ]; then
+        printf '%s\n' "$AGE_PASSPHRASE" | chezmoi age decrypt --no-tty --output "${key_file}" --passphrase "${encrypted_key}"
+    else
+        chezmoi age decrypt --output "${key_file}" --passphrase "${encrypted_key}"
+    fi
+    chmod 600 "${key_file}"
 fi
