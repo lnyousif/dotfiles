@@ -1,11 +1,20 @@
 #!/usr/bin/env bash
 
 export PATH="$HOME/.local/bin:$PATH"
+export HOMEBREW_NO_ASK=1
+export HOMEBREW_NO_ENV_HINTS=1
+export HOMEBREW_NO_ANALYTICS=1
 
 # Homebrew isn't on PATH yet on a fresh machine (shell rc files aren't sourced here)
 if [ -x /home/linuxbrew/.linuxbrew/bin/brew ]; then
   eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
 fi
+
+if command -v brew &> /dev/null; then
+  brew update
+  brew upgrade
+fi
+
 {{ range $setup, $value := .setups }}
 
   {{ if $value }}
@@ -91,6 +100,11 @@ fi
   {{ end }}
 
 {{ end }}
+
+if command -v brew &> /dev/null; then
+  brew cleanup
+  brew autoremove
+fi
 
 # Fallback: micro isn't packaged everywhere (e.g. RHEL without EPEL) or there was no sudo.
 # The official installer drops a static binary into the current directory.
