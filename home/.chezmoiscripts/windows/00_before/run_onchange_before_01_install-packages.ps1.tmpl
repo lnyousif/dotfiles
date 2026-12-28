@@ -16,7 +16,21 @@ function Resolve-PipCommand {
     }
     return $null
 }
- 
+
+Write-Host -ForegroundColor Yellow "Updating Winget sources..."
+winget source update --disable-interactivity
+if ($LASTEXITCODE -ne 0) {
+    $FailedPackages += "Winget source update (exit code $LASTEXITCODE)"
+}
+
+Write-Host -ForegroundColor Yellow "Upgrading all eligible Winget packages..."
+winget upgrade --all --silent --disable-interactivity --accept-source-agreements --accept-package-agreements
+if ($LASTEXITCODE -eq 0x8A15002B) {
+    Write-Host -ForegroundColor Green "No available Winget upgrades."
+} elseif ($LASTEXITCODE -ne 0) {
+    $FailedPackages += "Winget upgrade (exit code $LASTEXITCODE)"
+}
+
 {{ range $setup, $value := .setups }}
   {{ if $value }}
 
