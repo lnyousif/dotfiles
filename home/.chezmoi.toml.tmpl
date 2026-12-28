@@ -347,8 +347,8 @@ encryption = "age"
     {{- if eq .chezmoi.os "windows" }}
     command = {{ joinPath .chezmoi.sourceDir "dot_myscripts/bin/my_chezmoi_keepassxc.cmd" | quote }}
     {{- else }}
-    command = "my_chezmoi_keepassxc.sh"
+    command = {{ joinPath .chezmoi.sourceDir "dot_myscripts/bin/executable_my_chezmoi_keepassxc.sh" | quote }}
     {{- end }}
-    database = "{{ .chezmoi.destDir }}/.keepassxc/chezmoi.kdbx"          # KeepassXC database path
-    args = ["-k", "{{ .chezmoi.destDir }}/.keepassxc/keypass.keyx"]      # KeepassXC arguments
+    database = {{ joinPath .chezmoi.destDir ".keepassxc/chezmoi.kdbx" | quote }}          # KeepassXC database path
+    args = ["-k", {{ joinPath .chezmoi.destDir ".keepassxc/keypass.keyx" | quote }}]      # KeepassXC arguments
     prompt = false

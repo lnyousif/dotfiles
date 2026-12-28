@@ -7,10 +7,10 @@
 # Safe to source repeatedly: directories are moved to the front, never duplicated.
 # Machine-specific additions go in ~/.config/shell/env.local.sh (not managed).
 
-# Put a directory at the front of PATH, if it exists. Removes any existing copy first.
+# Optional tools must exist. Personal bins may be created later by chezmoi.
 # Uses parameter expansion rather than IFS splitting so it also works in zsh.
 path_prepend() {
-    [ -d "$1" ] || return 0
+    [ "${2:-}" = "personal" ] || [ -d "$1" ] || return 0
     _pp_new="$1"
     _pp_rest="$PATH:"
     while [ -n "$_pp_rest" ]; do
@@ -53,9 +53,9 @@ path_prepend "$HOME/.cargo/bin"
 path_prepend "$HOME/go/bin"
 
 # --- Personal bins (highest priority; prepended last) ------------------------
-path_prepend "$HOME/bin"
-path_prepend "$HOME/.myscripts/bin"
-path_prepend "$HOME/.local/bin"   # chezmoi, pipx, micro fallback install
+path_prepend "$HOME/bin" personal
+path_prepend "$HOME/.myscripts/bin" personal
+path_prepend "$HOME/.local/bin" personal   # chezmoi, pipx, micro fallback install
 export PATH
 
 # --- Editor: first one available ---------------------------------------------

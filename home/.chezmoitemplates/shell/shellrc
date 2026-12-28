@@ -26,7 +26,3 @@ case ":$PATH:" in
   ":$PNPM_HOME/bin:"*) ;;
   *) export PATH="$PNPM_HOME/bin:$PATH" ;;
 esac
-
-# 3. Add chezmoi support script
-export PATH=".myscripts/bin:$PATH"
- 
