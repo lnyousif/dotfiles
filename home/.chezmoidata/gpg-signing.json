@@ -25,6 +25,10 @@
       "brooklyn-fedora-macmini-linux": {
         "os": "linux",
         "fingerprint": "2EB034901310B94690CFA5C5EB03417A94D4896C"
+      },
+      "agawam-fedora-macmini-linux-2": {
+        "os": "linux",
+        "fingerprint": "0AC4A2C4091905BCF598E84F1B510649CA39FB48"
       }
     }
   }
