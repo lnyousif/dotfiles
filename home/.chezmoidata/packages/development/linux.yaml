@@ -48,7 +48,9 @@ packages:
         - "@github/copilot"
       linux_cmd:
         - |
-          if [ -n "$sudo" ]; then
+          if [ -x "$bin_dir/k0s" ] || command -v k0s &>/dev/null; then
+            echo "k0s is already installed. Skipping."
+          elif [ -n "$sudo" ]; then
             curl --proto '=https' --tlsv1.2 -sSf https://get.k0s.sh | "$sudo" sh
           fi
         - |
