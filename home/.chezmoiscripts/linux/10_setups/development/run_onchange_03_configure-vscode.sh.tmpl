@@ -1,15 +1,63 @@
 #!/bin/bash
-set -eufo pipefail
+set -euo pipefail
 
-if ! command -v code &> /dev/null; then
+{{ $vscode := .packages.development.linux.vscode -}}
+{{ if eq .superuser "sudo" -}}
+if ! command -v code &> /dev/null && ! command -v code-oss &> /dev/null; then
+  {{ if or (contains "debian" .osid) (contains "ubuntu" .osid) -}}
+  # Use Microsoft's signing key only for the VS Code repository.
+  if ! grep -qsE '^[^#]*packages\.microsoft\.com/repos/(code|vscode)' /etc/apt/sources.list /etc/apt/sources.list.d/*.{list,sources}; then
+    key=$(mktemp)
+    trap 'rm -f "$key"' EXIT
+    curl -fsSL https://packages.microsoft.com/keys/microsoft.asc -o "$key"
+    sudo install -m 644 "$key" /usr/share/keyrings/vscode.asc
+    echo "deb [signed-by=/usr/share/keyrings/vscode.asc] https://packages.microsoft.com/repos/code stable main" |
+      sudo tee /etc/apt/sources.list.d/vscode.list >/dev/null
+  fi
+  sudo apt update
+  sudo apt install -y {{ $vscode.apt | quote }}
+  {{ else if contains "fedora" .osid -}}
+  if [ ! -f /etc/yum.repos.d/vscode.repo ]; then
+    sudo tee /etc/yum.repos.d/vscode.repo >/dev/null <<'EOF'
+[code]
+name=Visual Studio Code
+baseurl=https://packages.microsoft.com/yumrepos/vscode
+enabled=1
+gpgcheck=1
+gpgkey=https://packages.microsoft.com/keys/microsoft.asc
+EOF
+  fi
+  sudo dnf install -y {{ $vscode.dnf | quote }}
+  {{ else if contains "arch" .osid -}}
+  if pacman -Si {{ $vscode.pacman | quote }} &> /dev/null; then
+    sudo pacman -S --needed --noconfirm {{ $vscode.pacman | quote }}
+  elif pacman -Si {{ $vscode.pacman_oss | quote }} &> /dev/null; then
+    echo "Microsoft VS Code unavailable; installing Arch's Code OSS package."
+    sudo pacman -S --needed --noconfirm {{ $vscode.pacman_oss | quote }}
+  fi
+  {{ else if contains "alpine" .osid -}}
+  if apk search -x {{ $vscode.apk | quote }} | grep -q .; then
+    sudo apk add --no-cache {{ $vscode.apk | quote }}
+  fi
+  {{ else -}}
+  echo "No VS Code package configured for {{ .osid }}."
+  {{ end }}
+fi
+{{ end }}
+
+if command -v code &> /dev/null; then
+  cli=code
+elif command -v code-oss &> /dev/null; then
+  cli=code-oss
+else
   echo "VS Code CLI (code) not found; skipping extension install."
   exit 0
 fi
 
 {{ range .vscode.extensions.global }}
-    code --install-extension {{ . }}
+    "$cli" --install-extension {{ . }}
 {{ end -}}
 
 {{ range .vscode.extensions.linux }}
-    code --install-extension {{ . }}
+    "$cli" --install-extension {{ . }}
 {{ end -}}

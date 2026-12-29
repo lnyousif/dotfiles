@@ -10,13 +10,14 @@ packages:
         - nvm
         - node
         - pnpm
-        - podman
-        - podman-compose
         - act
         - podman-tui
         - k0sproject/tap/k0sctl
-        - Helm.Helm
+        - helm
         - make
+      arm64_brews:
+        - podman
+        - podman-compose
       casks:
         - visual-studio-code
         - freelens
@@ -28,5 +29,9 @@ packages:
         - "@google/gemini-cli"
         - "@github/copilot"
       darwin_cmd:
-        - "curl -fsSL https://bun.sh/install | bash -y"
-        - "curl -Lo skaffold https://storage.googleapis.com/skaffold/releases/latest/skaffold-darwin-{arch} && sudo install skaffold /usr/local/bin/"
+        - "curl -fsSL https://bun.sh/install | bash"
+        - |
+          tmp=$(mktemp)
+          trap 'rm -f "$tmp"' EXIT
+          curl -fsSL https://storage.googleapis.com/skaffold/releases/latest/skaffold-darwin-{arch} -o "$tmp"
+          $sudo install -m 755 "$tmp" "$bin_dir/skaffold"

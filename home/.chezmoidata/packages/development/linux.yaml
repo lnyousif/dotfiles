@@ -9,17 +9,37 @@ packages:
         - podman
         - podman-compose
         - act
-      casks:
-        - visual-studio-code
-      apt:
-        - chromium
-        - gnupg
-        - jq
-        - kubectl
-        - kubernetes-client
+        - kubernetes-cli
         - podman-tui
         - helm
+      vscode:
+        apt: code
+        dnf: code
+        pacman: visual-studio-code-bin
+        pacman_oss: code
+        apk: code-oss
+      native:
         - make
+      apt:
+        - chromium
+      ubuntu:
+        - chromium-browser
+      dnf:
+        - chromium
+      pacman:
+        - chromium
+      apk:
+        - chromium
+        - github-cli
+        - gnupg
+        - python3
+        - jq
+        - podman
+        - podman-compose
+        - act
+        - kubectl
+        - podman-tui
+        - helm
       pips:
         - commitizen
         - pre-commit
@@ -27,5 +47,12 @@ packages:
         - "@google/gemini-cli"
         - "@github/copilot"
       linux_cmd:
-        - "curl --proto '=https' --tlsv1.2 -sSf https://get.k0s.sh | sudo sh"
-        - "curl -Lo skaffold https://storage.googleapis.com/skaffold/releases/latest/skaffold-linux-{arch} && sudo install skaffold /usr/local/bin/"
+        - |
+          if [ -n "$sudo" ]; then
+            curl --proto '=https' --tlsv1.2 -sSf https://get.k0s.sh | "$sudo" sh
+          fi
+        - |
+          tmp=$(mktemp)
+          trap 'rm -f "$tmp"' EXIT
+          curl -fsSL https://storage.googleapis.com/skaffold/releases/latest/skaffold-linux-{arch} -o "$tmp"
+          $sudo install -m 755 "$tmp" "$bin_dir/skaffold"

@@ -70,9 +70,9 @@
         {{- end -}}
       {{- else -}}
         {{- $superuser = promptChoiceOnce . "superuser" "What type of user are you" (list "normal" "sudo") "sudo" -}}
-        {{- if ne $superuser "sudo" -}}
-          {{- $superuser = "" -}}
-        {{- end -}}
+      {{- end -}}
+      {{- if ne $superuser "sudo" -}}
+        {{- $superuser = "" -}}
       {{- end -}}
 
       {{- if eq $setuptype "basic" -}}
@@ -205,12 +205,13 @@
   {{- end -}}
   {{- if env "CHEZMOI_MACHINE_ID" -}}
     {{- $machineID = env "CHEZMOI_MACHINE_ID" -}}
+  {{- else if get . "machineID" -}}
+    {{- $machineID = .machineID -}}
   {{- else -}}
-    {{- $previous := get . "machineID" | default "" -}}
     {{- $host := regexReplaceAll "[^a-z0-9-]" (.chezmoi.hostname | lower) "-" | trunc 48 | trimAll "-" -}}
     {{- $hostID := printf "%s-%s" $host $currentOS -}}
-    {{- $preferred := $previous | default $host -}}
-    {{- if and (not $previous) (hasKey $machines $hostID) (eq (get $machines $hostID).os $currentOS) -}}
+    {{- $preferred := $host -}}
+    {{- if and (hasKey $machines $hostID) (eq (get $machines $hostID).os $currentOS) -}}
       {{- $preferred = $hostID -}}
     {{- end -}}
 
@@ -248,7 +249,6 @@
     {{- if not $machineID -}}
       {{- /* Suggest <host>-<os>, adding a counter if that name is already taken */ -}}
       {{- $suggested := $hostID -}}
-      {{- if and $previous (not (hasKey $machines $previous)) }}{{ $suggested = $previous }}{{ end -}}
       {{- range $n := until 8 -}}
         {{- if hasKey $machines $suggested }}{{ $suggested = printf "%s-%s-%d" $host $currentOS (add $n 2) }}{{ end -}}
       {{- end -}}

@@ -52,7 +52,11 @@ function Install-Dependencies {
     if (-not (Get-Command chezmoi -ErrorAction SilentlyContinue)) {
         Write-Host "Installing chezmoi using winget..."
         try {
-            winget install -e --id twpayne.chezmoi -h
+            winget install -e --id twpayne.chezmoi --silent --disable-interactivity --accept-source-agreements --accept-package-agreements
+            if ($LASTEXITCODE -notin 0, 0x8A15002B, 0x8A150061) {
+                throw "WinGet exited with code $LASTEXITCODE"
+            }
+            $env:Path += ";$env:LOCALAPPDATA\Microsoft\WinGet\Links"
         }
         catch {
             Exit-WithError "Failed to install chezmoi using winget. $($_.Exception.Message)"
@@ -62,10 +66,13 @@ function Install-Dependencies {
         Write-Host "chezmoi is already installed"
         try {
             Write-Host "Upgrading chezmoi using winget..."
-            winget upgrade -e --id twpayne.chezmoi -h
+            winget upgrade -e --id twpayne.chezmoi --silent --disable-interactivity --accept-source-agreements --accept-package-agreements
+            if ($LASTEXITCODE -notin 0, 0x8A15002B) {
+                throw "WinGet exited with code $LASTEXITCODE"
+            }
         }
         catch {
-            Write-Host "Warning: Could not upgrade chezmoi using winget" -ForegroundColor Yellow
+            Write-Host "Warning: Could not upgrade chezmoi using winget. $($_.Exception.Message)" -ForegroundColor Yellow
         }
     }
 }

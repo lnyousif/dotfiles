@@ -5,21 +5,37 @@ packages:
         - starship
         - node
         - pnpm
-      apt:
+      native:
         - git
         - age
         - expect
         - curl
         - wget
-        - python3-pip
-        - pipx
         - micro
         - tmux
         - xclip
         - keepassxc
-        - fd-find
         - fzf
         - bat
+      apt:
+        - python3-pip
+        - pipx
+        - fd-find
+      dnf:
+        - python3-pip
+        - pipx
+        - fd-find
+      pacman:
+        - python-pip
+        - python-pipx
+        - fd
+      apk:
+        - py3-pip
+        - pipx
+        - fd
+        - starship
+        - nodejs
+        - pnpm
       apt_junk:
         - firefox
         - libreoffice-data

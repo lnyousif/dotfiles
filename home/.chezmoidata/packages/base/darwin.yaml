@@ -12,9 +12,8 @@ packages:
         - starship
         - tmux
         - micro
-        - fd-find
+        - fd
         - fzf
-        - bat
       casks:
         - google-chrome
         - keepassxc

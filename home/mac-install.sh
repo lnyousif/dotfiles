@@ -27,11 +27,13 @@ fi
 # Function to install dependencies
 install_dependencies() {
     echo "Installing required dependencies..."
+    export HOMEBREW_NO_ASK=1
 
     # Install Homebrew if not installed
     if ! command -v brew &> /dev/null; then
         echo "Installing Homebrew..."
-        /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" || error_exit "Failed to install Homebrew"
+        installer=$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh) || error_exit "Failed to download Homebrew installer"
+        /bin/bash -c "$installer" || error_exit "Failed to install Homebrew"
 
         # Add Homebrew to PATH for the current session
         if [[ $(uname -m) == "arm64" ]]; then

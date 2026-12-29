@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-{{ if eq .osid "linux-fedora" }}
+{{ if and (eq .osid "linux-fedora") (eq .superuser "sudo") }}
 echo "Disabling SELLinux on Fedora"
 cat <<EOF | {{ .superuser }} tee /etc/selinux/config
 # This file controls the state of SELinux on the system.

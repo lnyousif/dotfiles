@@ -1,115 +1,121 @@
 #!/usr/bin/env bash
+set -eo pipefail
 
 export PATH="$HOME/.local/bin:$PATH"
 export HOMEBREW_NO_ASK=1
 export HOMEBREW_NO_ENV_HINTS=1
 export HOMEBREW_NO_ANALYTICS=1
 
+{{ if not (contains "alpine" .osid) -}}
 # Homebrew isn't on PATH yet on a fresh machine (shell rc files aren't sourced here)
 if [ -x /home/linuxbrew/.linuxbrew/bin/brew ]; then
   eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
 fi
 
-if command -v brew &> /dev/null; then
-  brew update
-  brew upgrade
-fi
+brew update
+brew upgrade
+{{ end }}
+
+{{ if eq .superuser "sudo" -}}
+sudo=sudo
+bin_dir=/usr/local/bin
+{{ else -}}
+sudo=""
+bin_dir="$HOME/.local/bin"
+mkdir -p "$bin_dir"
+{{ end }}
 
 {{ range $setup, $value := .setups }}
-
   {{ if $value }}
+    {{ $packages := index $.packages $setup "linux" -}}
+    {{ $native := index $packages "native" | default list -}}
     echo "Install Packages for: {{ $setup }}"
-    # Linux self installing packages
-    echo "Installing self installing packages"
-
-    {{ range index $.packages $setup "linux" "linux_cmd" }}
-      {{ if . }}bash -c {{ . | replace "{arch}" $.chezmoi.arch | quote }}{{ end }}
-    {{ end }}
 
     # Native packages
-    {{/* Native packages need root; "normal" users skip straight to the user-level installs */}}
-    {{ if not $.superuser }}
+    {{ if ne $.superuser "sudo" }}
         echo "No sudo access: skipping native packages"
 
     {{ else if or (contains "debian" $.osid) (contains "ubuntu" $.osid) }}
-        ## Debian
         echo "Installing Debian Packages"
-
-        {{ range index $.packages $setup "linux" "apt" }}
-        {{ $.superuser }} apt install -y {{. | quote }}
+        {{ $apt := index $packages "apt" -}}
+        {{ if and (index $packages "ubuntu") (or (contains "ubuntu" $.osid) (eq (index $.chezmoi.osRelease "id") "ubuntu")) -}}
+          {{ $apt = index $packages "ubuntu" -}}
+        {{ end }}
+        {{ range concat $native ($apt | default list) }}
+        sudo apt install -y {{ . | quote }}
         {{ end }}
 
-        {{ range index $.packages $setup "linux" "apt_junk" }}
-        {{ $.superuser }} apt remove -y {{ . | quote }}
+        {{ range index $packages "apt_junk" }}
+        if dpkg -s {{ . | quote }} 2>/dev/null | grep -q '^Status: install ok installed'; then
+          sudo apt remove -y {{ . | quote }}
+        fi
         {{ end }}
 
     {{ else if contains "fedora" $.osid }}
-        ## Fedora
         echo "Installing RPM packages"
-
-
-        {{ range index $.packages $setup "linux" "apt" }}
-        {{ $.superuser }} dnf install -y {{ . | quote }}
+        {{ range concat $native (index $packages "dnf" | default list) }}
+        sudo dnf install -y {{ . | quote }}
         {{ end }}
 
-        {{ range index $.packages $setup "linux" "apt_junk" }}
-        {{ $.superuser }} dnf remove -y {{ . | quote }}
+        {{ range index $packages "apt_junk" }}
+        if rpm -q {{ . | quote }} &>/dev/null; then
+          sudo dnf remove -y {{ . | quote }}
+        fi
         {{ end }}
-
 
     {{ else if contains "alpine" $.osid }}
-        ## Alpine
         echo "Installing APK packages"
-
-        {{ range index $.packages $setup "linux" "apt" }}
-        {{ $.superuser }} apk add --no-cache {{ . | quote }}
+        {{ range concat $native (index $packages "apk" | default list) }}
+        sudo apk add --no-cache {{ . | quote }}
         {{ end }}
 
-        {{ range index $.packages $setup "linux" "apt_junk" }}
-        {{ $.superuser }} apk del {{ . | quote }}
+        {{ range index $packages "apt_junk" }}
+        if apk info -e {{ . | quote }} &>/dev/null; then
+          sudo apk del {{ . | quote }}
+        fi
         {{ end }}
-
 
     {{ else if contains "arch" $.osid }}
-        ## Arch
         echo "Installing Arch packages"
-
-        {{ $.superuser }} pacman -Syu --needed --noconfirm {{ range index $.packages $setup "linux" "apt" }} {{.}}{{end}}
-
+        {{ with concat $native (index $packages "pacman" | default list) }}
+        sudo pacman -S --needed --noconfirm {{ range . }} {{ . | quote }}{{ end }}
+        {{ end }}
     {{ end }}
 
-
+    {{ if not (contains "alpine" $.osid) }}
     echo "Installing brew packages"
-    # Homebrew packages
-    {{ range index $.packages $setup "linux" "brews" -}}
+    {{ range index $packages "brews" -}}
         brew install {{ . | quote }}
     {{ end -}}
+    {{ end }}
+
+    # Run each installer in its own subshell for temporary file cleanup.
+    {{ range index $packages "linux_cmd" }}
+    (
+{{ . | replace "{arch}" $.chezmoi.arch | indent 6 }}
+    )
+    {{ end }}
 
     # Python packages
     echo "Installing Python packages with pipx or pip"
-
-    {{ range index $.packages $setup "linux" "pips" }}
+    {{ range index $packages "pips" }}
       if command -v pipx &>/dev/null; then
         pipx install {{ . | quote }}
       else
         python3 -m pip install --user {{ . | quote }}
       fi
     {{ end }}
-
-
   {{ end }}
-
 {{ end }}
 
-if command -v brew &> /dev/null; then
-  brew cleanup
-  brew autoremove
-fi
+{{ if not (contains "alpine" .osid) -}}
+brew cleanup
+brew autoremove
+{{ end }}
 
 # Fallback: micro isn't packaged everywhere (e.g. RHEL without EPEL) or there was no sudo.
-# The official installer drops a static binary into the current directory.
 if ! command -v micro &> /dev/null; then
   echo "micro not found; installing it to ~/.local/bin"
   mkdir -p "$HOME/.local/bin"
-  (cd "$HOME/.local/bin" && curl -fsSL https://getmic.ro | bash) || echo "micro install failed"
+  (cd "$HOME/.local/bin" && curl -fsSL https://getmic.ro | bash)
 fi

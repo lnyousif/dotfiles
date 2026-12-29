@@ -1,48 +1,65 @@
 #!/bin/bash
+set -eo pipefail
 
 export HOMEBREW_NO_ASK=1
 export HOMEBREW_NO_ENV_HINTS=1
 export HOMEBREW_NO_ANALYTICS=1
+export PNPM_HOME="$HOME/.local/share/pnpm"
+export PATH="$PNPM_HOME/bin:$PNPM_HOME:$HOME/.local/bin:$PATH"
+
+{{ if eq .superuser "sudo" -}}
+sudo=sudo
+bin_dir=/usr/local/bin
+{{ else -}}
+sudo=""
+bin_dir="$HOME/.local/bin"
+mkdir -p "$bin_dir"
+{{ end }}
 
 brew update
 brew upgrade
 
-
 {{ range $setup, $value := .setups }}
-
   {{ if $value }}
-
-    {{ range index $.packages $setup "darwin" "darwin_cmd" }}
-        bash -c {{ . | replace "{arch}" $.chezmoi.arch | quote }}
-    {{ end }}
-
-
-    {{ range index $.packages $setup "darwin" "junk" -}}
-        dockutil --no-restart --remove {{ . | quote }} || true
-    {{ end -}}
-
-    {{ range index $.packages $setup "darwin" "brews" -}}
+    {{ $packages := index $.packages $setup "darwin" -}}
+    {{ range index $packages "brews" -}}
         brew install {{ . | quote }}
     {{ end -}}
 
-    {{ range index $.packages $setup "darwin" "casks" -}}
+    {{ if eq $.chezmoi.arch "arm64" }}
+    {{ range index $packages "arm64_brews" -}}
+        brew install {{ . | quote }}
+    {{ end -}}
+    {{ end }}
+
+    {{ range index $packages "casks" -}}
         brew install --cask {{ . | quote }}
     {{ end -}}
 
-    {{ range index $.packages $setup "darwin" "pnpm" }}
-        pnpm install -g {{. | quote }}
+    {{ range index $packages "junk" -}}
+        dockutil --no-restart --remove {{ . | quote }} || true
+    {{ end -}}
+
+    {{ range index $packages "darwin_cmd" }}
+    (
+{{ . | replace "{arch}" $.chezmoi.arch | indent 6 }}
+    )
     {{ end }}
 
-    {{ $.superuser }} pipx ensurepath --global
-    {{ range index $.packages $setup "darwin" "pips" -}}
-        {{ $.superuser }} pipx install {{ . | quote }} --global
+    {{ range index $packages "pnpm" }}
+        pnpm add -g {{ . | quote }}
     {{ end }}
 
-
-
-
+    {{ range index $packages "pips" -}}
+        {{ if eq $.superuser "sudo" }}sudo "$(command -v pipx)" install --global{{ else }}pipx install{{ end }} {{ . | quote }}
+    {{ end }}
   {{ end }}
+{{ end }}
 
+{{ if eq .superuser "sudo" -}}
+sudo "$(command -v pipx)" ensurepath --global
+{{ else -}}
+pipx ensurepath
 {{ end }}
 brew cleanup
 brew autoremove

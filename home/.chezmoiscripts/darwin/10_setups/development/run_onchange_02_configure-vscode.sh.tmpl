@@ -1,6 +1,9 @@
 #!/bin/bash
 set -eufo pipefail
 
+# The cask may have just installed VS Code in this apply.
+export PATH="$PATH:/Applications/Visual Studio Code.app/Contents/Resources/app/bin:$HOME/Applications/Visual Studio Code.app/Contents/Resources/app/bin"
+
 if ! command -v code &> /dev/null; then
   echo "VS Code CLI (code) not found; skipping extension install."
   exit 0

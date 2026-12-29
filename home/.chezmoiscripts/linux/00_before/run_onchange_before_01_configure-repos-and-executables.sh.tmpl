@@ -7,7 +7,7 @@ LINE="-------------------------------------------"
   echo -e "Operating system {{ .osid }}"
   echo -e "\e[1;34m${LINE}\e[0m"
 
-{{ if .superuser }}
+{{ if eq .superuser "sudo" }}
 
 if command -v apt &>/dev/null; then
   echo "Debian based system found!"
@@ -43,8 +43,8 @@ elif command -v pacman &>/dev/null; then
   if ! grep -q '\[chaotic-aur\]' /etc/pacman.conf; then
     {{ .superuser }} pacman-key --recv-key 3056513887B78AEB --keyserver keyserver.ubuntu.com
     {{ .superuser }} pacman-key --lsign-key 3056513887B78AEB
-    {{ .superuser }} pacman -U 'https://cdn-mirror.chaotic.cx/chaotic-aur/chaotic-keyring.pkg.tar.zst'
-    {{ .superuser }} pacman -U 'https://cdn-mirror.chaotic.cx/chaotic-aur/chaotic-mirrorlist.pkg.tar.zst'
+    {{ .superuser }} pacman -U --noconfirm 'https://cdn-mirror.chaotic.cx/chaotic-aur/chaotic-keyring.pkg.tar.zst'
+    {{ .superuser }} pacman -U --noconfirm 'https://cdn-mirror.chaotic.cx/chaotic-aur/chaotic-mirrorlist.pkg.tar.zst'
 
     {{ .superuser }} echo '[chaotic-aur]' | {{ .superuser }} tee -a /etc/pacman.conf
     {{ .superuser }} echo 'Include = /etc/pacman.d/chaotic-mirrorlist' | {{ .superuser }} tee -a /etc/pacman.conf

@@ -1,7 +1,20 @@
+# WinGet's PATH changes may not be visible until the next terminal session.
+$code = (Get-Command code.cmd -CommandType Application -ErrorAction SilentlyContinue).Source
+if (-not $code) {
+    $code = @(
+        "$env:LOCALAPPDATA\Programs\Microsoft VS Code\bin\code.cmd"
+        "$env:ProgramFiles\Microsoft VS Code\bin\code.cmd"
+    ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+}
+if (-not $code) {
+    Write-Host "VS Code CLI (code.cmd) not found; skipping extension install." -ForegroundColor Yellow
+    exit 0
+}
+
 {{ range .vscode.extensions.global }}
-    code --install-extension {{ . }}
+    & $code --install-extension {{ . }}
 {{ end -}}
 
 {{ range .vscode.extensions.windows }}
-    code --install-extension {{ . }}
+    & $code --install-extension {{ . }}
 {{ end -}}

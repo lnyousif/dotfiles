@@ -33,7 +33,9 @@ fi
 install_dependencies() {
       echo "Installing chezmoi"
       if command -v curl &> /dev/null; then
-          sh -c "$(curl -fsLS get.chezmoi.io/lb)" || error_exit "Failed to install chezmoi"
+          installer=$(curl -fsSL https://get.chezmoi.io/lb) || error_exit "Failed to download chezmoi installer"
+          sh -c "$installer" -- -b "$HOME/.local/bin" || error_exit "Failed to install chezmoi"
+          export PATH="$HOME/.local/bin:$PATH"
       else
           error_exit "curl is not installed. Please install curl manually and try again."
       fi

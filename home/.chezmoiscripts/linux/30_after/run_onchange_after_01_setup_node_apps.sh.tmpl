@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
+set -eo pipefail
+export PNPM_HOME="$HOME/.local/share/pnpm"
 
-export PATH="$HOME/.local/bin:$PATH"
+export PATH="$PNPM_HOME/bin:$PNPM_HOME:$HOME/.local/bin:$PATH"
 
+{{ if not (contains "alpine" .osid) -}}
 # Homebrew isn't on PATH yet on a fresh machine (shell rc files aren't sourced here)
 if [ -x /home/linuxbrew/.linuxbrew/bin/brew ]; then
   eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
 fi
+{{ end }}
 
 {{ range $setup, $value := .setups }}
 
   {{ if $value }}
 
     {{ range index $.packages $setup "linux" "pnpm" }}
-      pnpm install -g {{. | quote }}
+      pnpm add -g {{. | quote }}
     {{ end }}
 
   {{ end }}
