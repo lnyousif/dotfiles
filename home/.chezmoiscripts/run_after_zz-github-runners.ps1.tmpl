@@ -1,0 +1,18 @@
+{{- if and (eq (env "CHEZMOI_GITHUB_RUNNERS") "true") (eq .chezmoi.os "windows") -}}
+# CHEZMOI_GITHUB_RUNNERS=true: install gh, sign in to GitHub and set up this PC's runners.
+# chezmoi runs "after" scripts once all files are written, and zz makes this the last of them.
+$script = "$HOME\.myscripts\bin\github-runners.ps1"
+
+# A failure is only reported, so the rest of the dotfiles is always in place.
+try {
+    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+        winget install -e --disable-interactivity --silent --accept-source-agreements --accept-package-agreements --id GitHub.cli
+        if ($LASTEXITCODE -notin 0, 0x8A15002B, 0x8A150061) { throw "gh could not be installed." }
+    }
+    if (-not (Test-Path $script)) { throw "$script is missing. Run: chezmoi apply" }
+    # A Windows service needs administrator rights, so Windows asks for them and opens a second window.
+    Start-Process powershell -Verb RunAs -Wait -ArgumentList "-NoExit -ExecutionPolicy Bypass -File `"$script`"" -ErrorAction Stop
+} catch {
+    Write-Warning "Runners not set up: $_"
+}
+{{- end }}

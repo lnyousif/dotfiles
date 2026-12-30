@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# Runs our GitHub Actions jobs on this machine. Needs gh, and a GitHub account that is an admin of the repos.
+#   Linux x64: takes the Linux jobs, in containers. Needs podman or docker.
+#   Mac: takes Mac jobs, directly on the Mac. (Windows has its own script, github-runners.ps1.)
+#
+#   github-runners           set up, update or repair (stops a job that is running here)
+#   github-runners status    list the runners GitHub knows
+#   github-runners remove    remove this machine's runners (do this before taking the label off a repo)
+set -euo pipefail
+
+OWNERS="lnyousif Lamassau"
+
+# Each kind of machine has one label. It is on the repos that want such a runner, on the runner,
+# and in the workflows. MACHINE has to differ between machines, or they replace each other's runners.
+case $(uname -sm) in
+  "Linux x86_64") SYSTEM=linux LABEL=lamassau-runners-linux MACHINE=$(uname -n) ;;
+  Darwin*) SYSTEM=mac LABEL=lamassau-runners-mac MACHINE=$(scutil --get LocalHostName) ;;
+  *) echo "This needs Linux on x64, or a Mac" >&2; exit 1 ;;
+esac
+
+# Private only: a pull request to a public repo could run anyone's code here.
+repos() {
+  local owner
+  for owner in $OWNERS; do
+    gh repo list "$owner" --visibility private --no-archived --limit 500 --json nameWithOwner,labels \
+      --jq ".[] | select(any(.labels[]?; .name == \"$LABEL\")) | .nameWithOwner"
+  done
+}
+
+registration() { # REPO, prints the options that register a runner
+  local token
+  token=$(gh api -X POST "repos/$1/actions/runners/registration-token" --jq .token) # valid for one hour
+  echo "--unattended --replace --url https://github.com/$1 --token $token" \
+    "--name $MACHINE --no-default-labels --labels $LABEL"
+}
+
+list_runners() { # REPO
+  gh api "repos/$1/actions/runners?per_page=100" \
+    --jq ".runners[] | [\"$1\", .id, .name, .status, ([.labels[].name] | join(\",\"))] | @tsv"
+}
+
+### Linux: one container per repo
+
+docker_is_rootless() { docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep -q rootless; }
+
+# Rootless Podman or Docker keeps a job away from this machine's root account. ENGINE=... overrides the choice.
+choose_engine() {
+  [[ -z ${ENGINE:-} ]] || return 0
+  if command -v podman >/dev/null; then ENGINE=podman
+  elif docker_is_rootless; then ENGINE=docker
+  else
+    cat >&2 <<'EOF'
+This needs Podman or rootless Docker. Do one of these, then run it again:
+  - install podman
+  - make Docker rootless: dockerd-rootless-setuptool.sh install
+  - use Docker as it is: ENGINE=docker github-runners   (a job could then take over this machine)
+EOF
+    exit 1
+  fi
+}
+
+# The workflows are written for GitHub's Ubuntu machines, so jobs get Ubuntu whatever runs here.
+prepare_linux() {
+  "$ENGINE" build --pull --tag "$LABEL" - <<'EOF'
+FROM ghcr.io/actions/actions-runner:latest
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential crun docker-compose-v2 fuse-overlayfs gh gnupg openssh-client \
+    podman python3-venv skopeo slirp4netns uidmap wget xz-utils zip
+RUN curl -fsSL https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip -o /tmp/aws.zip \
+ && unzip -q /tmp/aws.zip -d /tmp && /tmp/aws/install && rm -r /tmp/aws /tmp/aws.zip
+# Jobs build images themselves, so Podman has to work inside this container too.
+RUN printf '[containers]\nnetns="host"\ncgroups="disabled"\n[engine]\ncgroup_manager="cgroupfs"\n' > /etc/containers/containers.conf \
+ && echo 'unqualified-search-registries=["docker.io"]' >> /etc/containers/registries.conf \
+ && printf 'runner:1:1000\nrunner:1002:64534\n' | tee /etc/subuid > /etc/subgid \
+ && install -d -o runner -g runner /opt/hostedtoolcache /home/runner/.local /home/runner/.local/share /home/runner/.local/share/containers
+ENV AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache DOCKER_HOST=unix:///tmp/podman.sock
+USER runner
+# Waits until the runner is registered. The socket is for tools that only know Docker.
+CMD ["bash", "-c", "podman system service -t 0 $DOCKER_HOST & while sleep 5; do [ -e .runner ] && exec ./run.sh; done"]
+EOF
+}
+
+add_linux() { # REPO
+  local name=$LABEL-${1/\//-} options
+  options=$(registration "$1")
+  delete_linux "$1"
+  "$ENGINE" run --detach --restart=always --name "$name" --privileged \
+    --volume /home/runner/.local/share/containers "$LABEL" >/dev/null
+  # shellcheck disable=SC2086 # the options are separate words
+  "$ENGINE" exec "$name" ./config.sh $options
+}
+
+delete_linux() { "$ENGINE" rm --force --volumes "$LABEL-${1/\//-}" >/dev/null 2>&1 || true; }
+
+# Start the containers when the machine starts, before anyone logs in.
+finish_linux() {
+  if [[ $ENGINE == podman ]]; then systemctl --user enable podman-restart.service
+  elif docker_is_rootless; then systemctl --user enable docker.service
+  else systemctl is-enabled --quiet docker || echo "To start at boot, run: sudo systemctl enable docker"; return; fi
+  loginctl enable-linger "$USER"
+}
+
+### Mac: GitHub's own runner, one folder and one service per repo
+
+mac_folder() { echo "$HOME/.github-runners/${1/\//-}"; }
+
+prepare_mac() {
+  local cpu
+  cpu=$(uname -m | sed s/x86_64/x64/) # an Apple silicon Mac says arm64
+  DOWNLOAD=$(mktemp -d)
+  gh release download --repo actions/runner --pattern "actions-runner-osx-$cpu-*.tar.gz" --dir "$DOWNLOAD"
+}
+
+add_mac() { # REPO
+  local folder options
+  folder=$(mac_folder "$1")
+  options=$(registration "$1")
+  delete_mac "$1"
+  mkdir -p "$folder"
+  tar -xzf "$DOWNLOAD"/*.tar.gz -C "$folder"
+  # shellcheck disable=SC2086 # the options are separate words
+  (cd "$folder" && ./config.sh $options && ./svc.sh install && ./svc.sh start)
+}
+
+delete_mac() { # REPO
+  local folder
+  folder=$(mac_folder "$1")
+  [[ -d $folder ]] || return 0
+  (cd "$folder" && ./svc.sh uninstall) || true
+  rm -rf "$folder"
+}
+
+finish_mac() {
+  rm -r "$DOWNLOAD"
+  echo "macOS starts these runners when you log in, so turn on automatic login."
+}
+
+### What was asked for
+
+action=${1:-setup}
+[[ $action =~ ^(setup|status|remove)$ ]] || { sed -n '2,8p' "$0"; exit; }
+[[ $EUID != 0 ]] || { echo "Run this as yourself, not as root" >&2; exit 1; }
+[[ $SYSTEM == mac || $action == status ]] || choose_engine
+# The first time, GitHub asks for one approval in the browser. gh keeps the sign-in in its own storage.
+gh auth token >/dev/null 2>&1 || gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --web
+list=$(repos)
+[[ $list ]] || { echo "No private repo has the label $LABEL. Add it with: gh label create $LABEL --repo OWNER/REPO" >&2; exit 1; }
+
+case $action in
+  setup)
+    "prepare_$SYSTEM"
+    for repo in $list; do echo "== $repo"; "add_$SYSTEM" "$repo"; done
+    "finish_$SYSTEM"
+    ;;
+  status) for repo in $list; do list_runners "$repo"; done | column -t ;;
+  remove)
+    for repo in $list; do
+      echo "== $repo"
+      "delete_$SYSTEM" "$repo"
+      for id in $(list_runners "$repo" | awk -v me="$MACHINE" '$3 == me { print $2 }'); do
+        gh api -X DELETE "repos/$repo/actions/runners/$id"
+      done
+    done
+    ;;
+esac

@@ -1,0 +1,19 @@
+{{- if and (eq (env "CHEZMOI_GITHUB_RUNNERS") "true") (ne .chezmoi.os "windows") -}}
+#!/usr/bin/env bash
+# CHEZMOI_GITHUB_RUNNERS=true: install gh, sign in to GitHub and set up this machine's runners.
+# chezmoi runs "after" scripts once all files are written, and zz makes this the last of them.
+script=$HOME/.myscripts/bin/github-runners
+export HOMEBREW_NO_ASK=1
+for prefix in /opt/homebrew /usr/local /home/linuxbrew/.linuxbrew; do
+  if [ -x "$prefix/bin/brew" ]; then eval "$("$prefix/bin/brew" shellenv)"; fi
+done
+
+# A failure is only reported, so the rest of the dotfiles is always in place.
+if ! command -v gh >/dev/null && ! brew install gh; then
+  echo "Runners not set up: gh could not be installed." >&2
+elif [ ! -x "$script" ]; then
+  echo "Runners not set up: $script is missing. Run: chezmoi apply" >&2
+elif ! "$script"; then
+  echo "Runners not set up, but your dotfiles are. Fix the problem above, then run: github-runners" >&2
+fi
+{{- end }}

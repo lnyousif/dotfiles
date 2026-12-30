@@ -170,6 +170,9 @@ Boolean flags must be exactly `true` or `false`; unset ones are prompted for.
 Invalid values stop `chezmoi init` with the expected values instead of silently
 changing the selected profile.
 
+Set `CHEZMOI_GITHUB_RUNNERS=true` for one `chezmoi init --apply` or `chezmoi update` to also install `gh`,
+sign in to GitHub and set up this machine's Actions runners. It is off by default and not remembered.
+
 ## Common Tasks
 
 ### Update Dotfiles
