@@ -1,229 +1,82 @@
 #!/usr/bin/env bash
-# Runs GitHub Actions jobs on this Linux machine for our private repos.
+# Runs our GitHub Actions jobs on this Linux x64 machine, in containers.
+# Needs podman, and gh signed in as an admin of the repos.
 #
-#   github-runners setup                 install or update, safe to run again
-#   github-runners status                what runs here, and every runner GitHub knows
-#   github-runners mode [local|hosted]   show or set where jobs run by default
-#   github-runners forget NAME           delete a machine's old runners from GitHub
-#   github-runners uninstall             remove the runners from here and from GitHub
-#
-# A repo takes part when it is private and has the label "lamassau-runners".
-# GitHub shares a runner between repos only in an organization, so every repo gets its own.
+#   github-runners           set up, update or repair (stops a job that is running here)
+#   github-runners status    list the runners GitHub knows
+#   github-runners remove    remove this machine's runners
 set -euo pipefail
 
-# Prefer the system's Podman over Homebrew's. Services start without Homebrew on the PATH.
-PATH="/usr/bin:$PATH:/home/linuxbrew/.linuxbrew/bin"
+LABEL=lamassau-runners # the one label: on each repo that takes part, on its runner, and in the workflows
+OWNERS="lnyousif Lamassau"
+MACHINE=$(uname -n) # has to differ between machines, or they replace each other's runners
 
-REPO_LABEL=lamassau-runners   # on the repo: "use our runners"
-RUNNER_LABEL=lamassau-gaa     # on the runner: what the workflows ask for
-MODE_VARIABLE=LAMASSAU_RUNNER_MODE
-MODE_REPO=Lamassau/Groma-Ops  # keeps the shared value
+[[ $(uname -sm) == "Linux x86_64" ]] || { echo "This needs Linux on x64" >&2; exit 1; }
 
-CONFIG="$HOME/.config/github-runners"
-IMAGE=localhost/github-runner
-NAME=${RUNNER_NAME:-$(uname -n)}
-NAME=${NAME%%.*}
-
-die() { echo "github-runners: $*" >&2; exit 1; }
-say() { printf '\n\033[1;34m%s\033[0m\n' "$*"; }
-
-# owner/repo <-> owner.repo, for names of services and volumes. An owner never has a dot.
-slug_of() { echo "${1/\//.}"; }
-repo_of() { echo "${1/./\/}"; }
-
-require_gh() {
-  command -v gh >/dev/null || die "install the GitHub CLI first"
-  gh auth token >/dev/null 2>&1 || die "sign in to GitHub first: gh auth login"
-}
-
-check_machine() {
-  [[ $(uname -sm) == "Linux x86_64" ]] || die "the workflows ask for Linux on x64, and this is $(uname -sm)"
-  command -v podman >/dev/null || die "install Podman first"
-  command -v newuidmap >/dev/null || die "install newuidmap first (package uidmap or shadow-utils)"
-  systemctl --user show-environment >/dev/null || die "log in as yourself, not through su or sudo"
-  # Two machines with the same name would keep taking over each other's runners.
-  case $NAME in
-    fedora | ubuntu | debian | localhost) die "'$NAME' is not a unique name. Run: sudo hostnamectl hostname NEW-NAME" ;;
-  esac
-}
-
-participating_repos() {
-  gh api --paginate 'user/repos?visibility=private&affiliation=owner,organization_member&per_page=100' \
-    --jq '.[] | select(.permissions.admin and (.archived | not)) | .full_name' |
-    xargs -P 8 -I{} gh api --paginate 'repos/{}/labels?per_page=100' \
-      --jq ".[] | select(.name == \"$REPO_LABEL\") | \"{}\"" |
-    sort
-}
-
-installed_slugs() {
-  podman volume ls --quiet --filter name=github-runner- | sed 's/^github-runner-//'
-}
-
-runner_ids() { # REPO NAME
-  gh api --paginate "repos/$1/actions/runners?per_page=100" --jq ".runners[] | select(.name == \"$2\") | .id"
-}
-
-delete_from_github() { # REPO NAME
-  local id ids
-  ids=$(runner_ids "$1" "$2")
-  for id in $ids; do
-    gh api --method DELETE "repos/$1/actions/runners/$id"
-    echo "Deleted $2 from $1"
+# Private only: a pull request to a public repo could run anyone's code here.
+repos() {
+  local owner
+  for owner in $OWNERS; do
+    gh repo list "$owner" --visibility private --no-archived --limit 500 --json nameWithOwner,labels \
+      --jq ".[] | select(any(.labels[]?; .name == \"$LABEL\")) | .nameWithOwner"
   done
 }
 
-is_busy() { podman top "github-runner-$1" args 2>/dev/null | grep -q Runner.Worker; }
-
-register() { # REPO
-  local slug token
-  slug=$(slug_of "$1")
-  token=$(gh api --method POST "repos/$1/actions/runners/registration-token" --jq .token)
-  systemctl --user stop "github-runner@$slug"
-  podman volume rm --force "github-runner-$slug" >/dev/null
-  # The one-hour token goes in through the environment, so it never shows in the process list.
-  # The volume keeps the runner's own credentials, so later starts need no GitHub sign-in.
-  ACTIONS_RUNNER_INPUT_TOKEN=$token podman run --rm --env ACTIONS_RUNNER_INPUT_TOKEN \
-    --volume "github-runner-$slug:/home/runner" "$IMAGE" \
-    ./config.sh --unattended --replace --url "https://github.com/$1" --name "$NAME" --labels "$RUNNER_LABEL"
+# The workflows are written for GitHub's Ubuntu machines, so jobs get Ubuntu whatever runs here.
+build_image() {
+  podman build --pull=newer --tag "$LABEL" - <<'EOF'
+FROM ghcr.io/actions/actions-runner:latest
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential crun docker-compose-v2 fuse-overlayfs gh gnupg openssh-client \
+    podman python3-venv skopeo slirp4netns uidmap wget xz-utils zip
+RUN curl -fsSL https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip -o /tmp/aws.zip \
+ && unzip -q /tmp/aws.zip -d /tmp && /tmp/aws/install && rm -r /tmp/aws /tmp/aws.zip
+# Jobs build images themselves, so Podman has to work inside this container too.
+RUN printf '[containers]\nnetns="host"\ncgroups="disabled"\n[engine]\ncgroup_manager="cgroupfs"\n' > /etc/containers/containers.conf \
+ && echo 'unqualified-search-registries=["docker.io"]' >> /etc/containers/registries.conf \
+ && printf 'runner:1:1000\nrunner:1002:64534\n' | tee /etc/subuid > /etc/subgid \
+ && install -d -o runner -g runner /opt/hostedtoolcache /home/runner/.local /home/runner/.local/share /home/runner/.local/share/containers
+ENV AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache DOCKER_HOST=unix:///tmp/podman.sock
+USER runner
+# Waits until the runner is registered. The socket is for tools that only know Docker.
+CMD ["bash", "-c", "podman system service -t 0 $DOCKER_HOST & while sleep 5; do [ -e .runner ] && exec ./run.sh; done"]
+EOF
 }
 
 add_runner() { # REPO
-  local slug ids
-  slug=$(slug_of "$1")
-  if is_busy "$slug"; then
-    echo "$1 is running a job. Run setup again later to update its runner."
-    return
-  fi
-  ids=$(runner_ids "$1" "$NAME")
-  # GitHub drops a runner after 14 days offline, so an existing volume is not enough.
-  if [[ -z $ids ]] || ! podman volume exists "github-runner-$slug"; then
-    register "$1"
-  fi
-  systemctl --user enable "github-runner@$slug"
-  systemctl --user restart "github-runner@$slug"
+  local name=$LABEL-${1/\//-} token
+  token=$(gh api -X POST "repos/$1/actions/runners/registration-token" --jq .token) # valid for one hour
+  podman rm --force --volumes --ignore "$name" >/dev/null
+  podman run --detach --restart=always --name "$name" --privileged \
+    --volume /home/runner/.local/share/containers "$LABEL" >/dev/null
+  podman exec "$name" ./config.sh --unattended --replace --url "https://github.com/$1" --token "$token" \
+    --name "$MACHINE" --no-default-labels --labels "$LABEL"
 }
 
-remove_runner() { # SLUG
-  systemctl --user disable --now "github-runner@$1"
-  delete_from_github "$(repo_of "$1")" "$NAME" || echo "Could not delete $NAME from $(repo_of "$1") on GitHub" >&2
-  podman volume rm --force "github-runner-$1" >/dev/null
+list_runners() { # REPO
+  gh api "repos/$1/actions/runners?per_page=100" \
+    --jq ".runners[] | [\"$1\", .id, .name, .status, ([.labels[].name] | join(\",\"))] | @tsv"
 }
 
-# Services from an earlier setup would keep taking jobs, or keep changing the mode.
-stop_older_services() {
-  local unit answer old=()
-  for unit in $(systemctl --user list-units --all --plain --no-legend --type=service,timer | awk '{print $1}'); do
-    [[ $unit == github-runner@* ]] && continue
-    if systemctl --user cat "$unit" 2>/dev/null | grep -qiE '\brunner|github-actions'; then old+=("$unit"); fi
-  done
-  ((${#old[@]})) || return 0
-
-  say "These services look like an older runner setup:"
-  printf '  %s\n' "${old[@]}"
-  if [[ ! -t 0 ]]; then
-    echo "Left running. Run 'github-runners setup' in a terminal to turn them off."
-    return
-  fi
-  read -rp "Turn them off? Their files stay. [y/N] " answer
-  [[ $answer == [yY]* ]] || return 0
-  for unit in "${old[@]}"; do
-    # Generated services cannot be disabled, only masked.
-    systemctl --user disable --now "$unit" 2>/dev/null || systemctl --user mask --now "$unit"
+remove_runner() { # REPO
+  local id
+  podman rm --force --volumes --ignore "$LABEL-${1/\//-}"
+  for id in $(list_runners "$1" | awk -v me="$MACHINE" '$3 == me { print $2 }'); do
+    gh api -X DELETE "repos/$1/actions/runners/$id"
   done
 }
 
-check_started() {
-  local slug failed=0
-  sleep 5  # a runner that cannot start fails within a second or two
-  for slug in $(installed_slugs); do
-    systemctl --user is-active --quiet "github-runner@$slug" && continue
-    echo "Not running: $(repo_of "$slug"). See: journalctl --user --unit github-runner@$slug" >&2
-    failed=1
-  done
-  return $failed
-}
-
-setup() {
-  local repo slug list repos
-  check_machine
-  require_gh
-
-  list=$(participating_repos)
-  [[ -n $list ]] || die "no private repo has the label $REPO_LABEL"
-  mapfile -t repos <<<"$list"
-
-  stop_older_services
-
-  say "Building the runner image"
-  podman build --pull=newer --tag "$IMAGE" "$CONFIG"
-
-  systemctl --user daemon-reload
-  for slug in $(installed_slugs); do
-    [[ $'\n'$list$'\n' == *$'\n'$(repo_of "$slug")$'\n'* ]] || remove_runner "$slug"
-  done
-  for repo in "${repos[@]}"; do
-    say "$repo"
-    add_runner "$repo"
-  done
-
-  # Start at boot, before anyone logs in.
-  loginctl enable-linger "$USER" || sudo loginctl enable-linger "$USER"
-  podman image prune --force >/dev/null
-  status
-  check_started
-}
-
-status() {
-  local repo list
-  require_gh
-  say "Services on $NAME"
-  systemctl --user list-units --all --full --plain --no-legend 'github-runner@*'
-  say "Runners on GitHub"
-  list=$(participating_repos)
-  for repo in $list; do
-    gh api --paginate "repos/$repo/actions/runners?per_page=100" \
-      --jq ".runners[] | [\"$repo\", .name, .status, if .busy then \"busy\" else \"idle\" end] | @tsv"
-  done | column -t
-}
-
-mode() {
-  local repo list
-  require_gh
-  if [[ -z ${1:-} ]]; then
-    gh variable get "$MODE_VARIABLE" --repo "$MODE_REPO"
-    return
-  fi
-  [[ $1 == local || $1 == hosted ]] || die "the mode is local or hosted"
-  list=$(participating_repos)
-  # GitHub reads the variable from the repo that runs the job, so every repo gets a copy.
-  for repo in "$MODE_REPO" $list; do
-    gh variable set "$MODE_VARIABLE" --repo "$repo" --body "$1"
-  done
-}
-
-forget() {
-  local repo list
-  [[ -n ${1:-} ]] || die "which machine? 'github-runners status' lists the names"
-  require_gh
-  list=$(participating_repos)
-  for repo in $list; do delete_from_github "$repo" "$1"; done
-}
-
-uninstall() {
-  local slug
-  require_gh
-  for slug in $(installed_slugs); do remove_runner "$slug"; done
-  podman image rm --force "$IMAGE"
-}
-
-# Called by the service.
-run() {
-  # --privileged lets jobs build images. Podman runs as you, so it grants nothing beyond your user.
-  exec podman run --rm --replace --privileged --cgroups=split \
-    --name "github-runner-$1" --volume "github-runner-$1:/home/runner" "$IMAGE"
-}
-
-case ${1:-} in
-  setup | status | mode | forget | uninstall | run) "$@" ;;
-  *) sed -n '2,/^set -/{s/^# \{0,1\}//p}' "$0" ;;
+list=$(repos)
+case ${1:-setup} in
+  setup)
+    build_image
+    for repo in $list; do echo "== $repo"; add_runner "$repo"; done
+    # Start the containers when the machine starts, before anyone logs in.
+    systemctl --user enable podman-restart.service
+    loginctl enable-linger "$USER"
+    ;;
+  status) for repo in $list; do list_runners "$repo"; done | column -t ;;
+  remove) for repo in $list; do remove_runner "$repo"; done ;;
+  *) sed -n '2,7p' "$0" ;;
 esac

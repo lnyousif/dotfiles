@@ -20,7 +20,6 @@
 {{- $k0shub := false -}}            # Whether this is a k0s hub
 {{- $k0snode := false -}}           # Whether this is a k0s node
 {{- $cloudflare := false -}}        # Whether this is a Cloudflare DNS updater
-{{- $runner := false -}}            # Whether this machine runs GitHub Actions jobs
 {{- $cfloc := "" -}}                # Cloudflare DNS location updater
 {{ $name := "Laith Yousif" }}       # User name
 {{ $email := "Laith@tmobi.link" }}  # User email
@@ -92,19 +91,6 @@
         {{ $development = false }}
         {{ $kids = true }}
         {{ $work = false }}
-      {{- end -}}
-
-      {{- /* The workflows ask for Linux on x64, and the runners need Podman and gh from the development setup */ -}}
-      {{- if and $development (eq .chezmoi.os "linux") (eq .chezmoi.arch "amd64") -}}
-        {{- if env "CHEZMOI_GITHUB_RUNNER" -}}
-          {{- $value := env "CHEZMOI_GITHUB_RUNNER" | lower -}}
-          {{- if not (has $value (list "true" "false")) -}}
-            {{- fail (printf "CHEZMOI_GITHUB_RUNNER must be exactly true or false (got %q)" (env "CHEZMOI_GITHUB_RUNNER")) -}}
-          {{- end -}}
-          {{- $runner = eq $value "true" -}}
-        {{- else -}}
-          {{- $runner = promptBoolOnce . "features.runner" "Should this machine run GitHub Actions jobs  (true/false)" false -}}
-        {{- end -}}
       {{- end -}}
 
       {{- if eq $kids false -}}
@@ -347,7 +333,6 @@ encryption = "age"
     features.hub = {{ $hub }}                                         # Hub feature flag
     features.node = {{ $node }}                                       # Node feature flag
     features.cloudflare = {{ $cloudflare }}                           # Cloudflare feature flag
-    features.runner = {{ $runner }}                                   # GitHub Actions runner feature flag
     features.k0shub = {{ $k0shub }}                                   # k0s hub feature flag
     features.k0snode = {{ $k0snode }}                                 # k0s node feature flag
 

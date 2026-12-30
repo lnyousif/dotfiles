@@ -1,5 +1,0 @@
-# All runners together: they slow down before the machine runs out of memory,
-# and your own programs get the processor first.
-[Slice]
-MemoryHigh=75%
-CPUWeight=20

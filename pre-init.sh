@@ -12,7 +12,6 @@ export CHEZMOI_NETWORK_NODE=false         # Set to true if this is a node machin
 export CHEZMOI_K0S_HUB=false              # Set to true if this is a k0s hub
 export CHEZMOI_K0S_NODE=false             # Set to true if this is a k0s node
 export CHEZMOI_NETWORK_CLOUDFLARE=false   # Set to true to enable Cloudflare DDNS updates
-export CHEZMOI_GITHUB_RUNNER=false        # Set to true to run GitHub Actions jobs on this machine
 export CHEZMOI_NETWORK_CFLOC=""         # Cloudflare location for DDNS updates (e.g., ag)
 
 echo "Environment variables for chezmoi have been set."
