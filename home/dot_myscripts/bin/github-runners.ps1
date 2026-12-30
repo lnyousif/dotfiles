@@ -1,7 +1,7 @@
 #Requires -RunAsAdministrator
 <#
 Runs our Windows GitHub Actions jobs on this PC, directly and without anyone logged in.
-Needs gh, signed in as an admin of the repos, and a PowerShell window opened as administrator.
+Needs gh, a GitHub account that is an admin of the repos, and a PowerShell window opened as administrator.
 
   powershell -ExecutionPolicy Bypass -File github-runners.ps1
 
@@ -11,7 +11,7 @@ GitHub knows, or remove to remove this PC's runners (do this before taking the l
 param([ValidateSet('setup', 'status', 'remove')][string]$Action = 'setup')
 $ErrorActionPreference = 'Stop'
 
-$Label = 'lamassau-windows'          # on the repos that want such a runner, on the runner, and in the workflows
+$Label = 'lamassau-runners-windows'  # on the repos that want such a runner, on the runner, and in the workflows
 $Owners = 'lnyousif', 'Lamassau'
 $Name = "$env:COMPUTERNAME-windows"  # so it can't clash with a Linux runner on the same PC
 $Root = 'C:\runners'                 # short, because Unreal's paths are long
@@ -51,6 +51,10 @@ function Add-Runner($Repo, $Zip) {
     Invoke-Checked "$folder\config.cmd" --unattended --replace --url "https://github.com/$Repo" --token (Get-Token $Repo registration) `
         --name $Name --no-default-labels --labels $Label --runasservice
 }
+
+# The first time, GitHub asks for one approval in the browser. gh keeps the sign-in in its own storage.
+cmd /c 'gh auth token >nul 2>&1'
+if ($LASTEXITCODE) { Invoke-Checked gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --web }
 
 $repos = @(Get-Repos)
 if (-not $repos) { throw "No private repo has the label $Label. Add it with: gh label create $Label --repo OWNER/REPO" }

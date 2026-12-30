@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs our GitHub Actions jobs on this machine. Needs gh, signed in as an admin of the repos.
+# Runs our GitHub Actions jobs on this machine. Needs gh, and a GitHub account that is an admin of the repos.
 #   Linux x64: takes the Linux jobs, in containers. Needs podman or docker.
 #   Mac: takes Mac jobs, directly on the Mac. (Windows has its own script, github-runners.ps1.)
 #
@@ -13,8 +13,8 @@ OWNERS="lnyousif Lamassau"
 # Each kind of machine has one label. It is on the repos that want such a runner, on the runner,
 # and in the workflows. MACHINE has to differ between machines, or they replace each other's runners.
 case $(uname -sm) in
-  "Linux x86_64") SYSTEM=linux LABEL=lamassau-runners MACHINE=$(uname -n) ;;
-  Darwin*) SYSTEM=mac LABEL=lamassau-mac MACHINE=$(scutil --get LocalHostName) ;;
+  "Linux x86_64") SYSTEM=linux LABEL=lamassau-runners-linux MACHINE=$(uname -n) ;;
+  Darwin*) SYSTEM=mac LABEL=lamassau-runners-mac MACHINE=$(scutil --get LocalHostName) ;;
   *) echo "This needs Linux on x64, or a Mac" >&2; exit 1 ;;
 esac
 
@@ -142,6 +142,8 @@ action=${1:-setup}
 [[ $action =~ ^(setup|status|remove)$ ]] || { sed -n '2,8p' "$0"; exit; }
 [[ $EUID != 0 ]] || { echo "Run this as yourself, not as root" >&2; exit 1; }
 [[ $SYSTEM == mac || $action == status ]] || choose_engine
+# The first time, GitHub asks for one approval in the browser. gh keeps the sign-in in its own storage.
+gh auth token >/dev/null 2>&1 || gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --web
 list=$(repos)
 [[ $list ]] || { echo "No private repo has the label $LABEL. Add it with: gh label create $LABEL --repo OWNER/REPO" >&2; exit 1; }
 
