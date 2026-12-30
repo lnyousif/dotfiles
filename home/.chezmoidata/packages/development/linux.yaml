@@ -2,24 +2,8 @@ packages:
   development:
     linux:
       brews:
-        - gh
-        - gnupg
-        - python
-        - jq
-        - podman
-        - podman-compose
-        - act
         - kubernetes-cli
-        - podman-tui
         - helm
-      vscode:
-        apt: code
-        dnf: code
-        pacman: visual-studio-code-bin
-        pacman_oss: code
-        apk: code-oss
-      native:
-        - make
       apt:
         - chromium
       ubuntu:
@@ -30,19 +14,8 @@ packages:
         - chromium
       apk:
         - chromium
-        - github-cli
-        - gnupg
-        - python3
-        - jq
-        - podman
-        - podman-compose
-        - act
         - kubectl
-        - podman-tui
         - helm
-      pips:
-        - commitizen
-        - pre-commit
       pnpm:
         - "@google/gemini-cli"
         - "@github/copilot"

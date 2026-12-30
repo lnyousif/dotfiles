@@ -11,7 +11,11 @@ if [ -x /home/linuxbrew/.linuxbrew/bin/brew ]; then
 fi
 {{ end }}
 
-{{ range $setup, $value := .setups }}
+{{ $setups := omit .setups "light-dev" -}}
+{{ if or .setups.development (get .setups "light-dev") -}}
+  {{ $_ := set $setups "light-dev" true -}}
+{{ end -}}
+{{ range $setup, $value := $setups }}
 
   {{ if $value }}
 

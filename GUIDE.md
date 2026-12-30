@@ -30,12 +30,13 @@ repo root
 
 **Setup type** (`CHEZMOI_SETUP_TYPE`, asked once):
 
-| Setup         | `setups.development` | `setups.kids` | `features.work` |
-| ------------- | :------------------: | :-----------: | :-------------: |
-| `basic`       |                      |               |                 |
-| `development` |          ✓           |               |                 |
-| `work`        |          ✓           |               |        ✓        |
-| `kids`        |                      |       ✓       |                 |
+| Setup         | `setups.light-dev` | `setups.development` | `setups.kids` | `features.work` |
+| ------------- | :----------------: | :------------------: | :-----------: | :-------------: |
+| `basic`       |                    |                      |               |                 |
+| `light-dev`   |         ✓          |                      |               |                 |
+| `development` |         ✓          |          ✓           |               |                 |
+| `work`        |         ✓          |          ✓           |               |        ✓        |
+| `kids`        |                    |                      |       ✓       |                 |
 
 `setups.base` is always on.
 

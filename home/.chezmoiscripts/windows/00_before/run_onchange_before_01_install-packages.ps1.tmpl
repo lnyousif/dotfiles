@@ -32,7 +32,8 @@ if ($LASTEXITCODE -eq 0x8A15002B) {
 
 # Install all Winget packages before looking up pip or pnpm.
 $WingetPackages = @(
-{{ range $setup, $value := .setups -}}
+{{ $setups := mergeOverwrite (dict "light-dev" .setups.development) .setups -}}
+{{ range $setup, $value := $setups -}}
   {{ if $value -}}
     {{ range index $.packages $setup "windows" "winget" }}
     {{ . | quote }}
@@ -59,7 +60,7 @@ foreach ($WingetPackageId in $WingetPackages) {
 Update-Path
 
 $PipPackages = @(
-{{ range $setup, $value := .setups -}}
+{{ range $setup, $value := $setups -}}
   {{ if $value -}}
     {{ range index $.packages $setup "windows" "pips" }}
     {{ . | quote }}
@@ -87,7 +88,7 @@ foreach ($PipPackage in $PipPackages) {
 }
 
 $PnpmPackages = @(
-{{ range $setup, $value := .setups -}}
+{{ range $setup, $value := $setups -}}
   {{ if $value -}}
     {{ range index $.packages $setup "windows" "pnpm" }}
     {{ . | quote }}

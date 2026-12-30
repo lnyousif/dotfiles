@@ -55,7 +55,7 @@ Library/**
 
 
 {{ range $key, $value := .setups }}
-{{ if eq $value false -}}
+{{ if and (not $value) (not (and (eq $key "development") (eq $.setuptype "light-dev"))) -}}
 .chezmoiscripts/{{ $.chezmoi.os }}/10_setups/{{ $key }}/**
 {{ end -}}
 {{ end -}}

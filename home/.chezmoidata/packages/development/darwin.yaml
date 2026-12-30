@@ -2,29 +2,12 @@ packages:
   development:
     darwin:
       brews:
-        - python
         - git-lfs
-        - gh
-        - gnupg
-        - jq
         - nvm
-        - node
-        - pnpm
-        - act
-        - podman-tui
         - k0sproject/tap/k0sctl
         - helm
-        - make
-      arm64_brews:
-        - podman
-        - podman-compose
       casks:
-        - visual-studio-code
         - freelens
-      apts:
-      pips:
-        - commitizen
-        - pre-commit
       pnpm:
         - "@google/gemini-cli"
         - "@github/copilot"

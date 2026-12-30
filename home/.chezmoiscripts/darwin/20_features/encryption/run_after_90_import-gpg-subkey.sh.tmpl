@@ -1,5 +1,5 @@
 {{- $id := default "" (get . "machineID") -}}
-{{- if and .setups.development .features.encryption (not .features.codespace) (not .features.ephemeral) (not (empty $id)) -}}
+{{- if and (or .setups.development (get .setups "light-dev")) .features.encryption (not .features.codespace) (not .features.ephemeral) (not (empty $id)) -}}
 #!/usr/bin/env bash
 
 # First enrollment needs the KeePassXC files and wrapper installed by apply.

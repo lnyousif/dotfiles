@@ -1,0 +1,32 @@
+packages:
+  light-dev:
+    linux:
+      brews:
+        - gh
+        - gnupg
+        - python
+        - jq
+        - podman
+        - podman-compose
+        - act
+        - podman-tui
+      vscode:
+        apt: code
+        dnf: code
+        pacman: visual-studio-code-bin
+        pacman_oss: code
+        apk: code-oss
+      native:
+        - make
+      apk:
+        - github-cli
+        - gnupg
+        - python3
+        - jq
+        - podman
+        - podman-compose
+        - act
+        - podman-tui
+      pips:
+        - commitizen
+        - pre-commit

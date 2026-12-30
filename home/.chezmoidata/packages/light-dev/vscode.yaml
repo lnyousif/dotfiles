@@ -1,0 +1,13 @@
+vscode:
+  extensions:
+    light-dev:
+      - ms-vscode-remote.remote-containers
+      - ms-vscode-remote.vscode-remote-extensionpack
+      - ms-azuretools.vscode-containers
+      - Gruntfuggly.todo-tree
+      - esbenp.prettier-vscode
+      - PKief.material-icon-theme
+      - EditorConfig.EditorConfig
+      - redhat.vscode-yaml
+      - dbaeumer.vscode-eslint
+      - ms-python.python

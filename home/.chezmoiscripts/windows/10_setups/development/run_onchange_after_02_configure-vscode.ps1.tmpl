@@ -11,7 +11,11 @@ if (-not $code) {
     exit 0
 }
 
-{{ range .vscode.extensions.global }}
+{{ $extensions := index .vscode.extensions "light-dev" -}}
+{{ if .setups.development -}}
+  {{ $extensions = concat $extensions .vscode.extensions.global -}}
+{{ end -}}
+{{ range $extensions }}
     & $code --install-extension {{ . }}
 {{ end -}}
 

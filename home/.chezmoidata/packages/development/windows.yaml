@@ -2,21 +2,8 @@ packages:
   development:
     windows:
       winget:
-        - GitHub.cli
-        - GnuPG.Gpg4win
-        - Python.Python.3.12
-        - Microsoft.VisualStudioCode
-        - RedHat.Podman
-        - OpenJS.NodeJS.LTS
-        - pnpm.pnpm
-        - nektos.act
-        - Containers.PodmanTUI
         - k0sproject.k0sctl
         - Google.ContainerTools.Skaffold
-        - ezwinports.make
-      pips:
-        - "--user -U commitizen"
-        - "--user -U pre-commit"
       pnpm:
         - "@google/gemini-cli"
         - "@github/copilot"

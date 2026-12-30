@@ -15,8 +15,8 @@ printf '    [%s] %s\n' {{ if $enabled }}"x"{{ else }}" "{{ end }} {{ $name | quo
 
 errors=0
 
-{{ if not (has .setuptype (list "basic" "kids" "development" "work")) -}}
-printf '  ERROR: setuptype must be basic, kids, development, or work (got %s).\n' {{ .setuptype | quote }} >&2
+{{ if not (has .setuptype (list "basic" "light-dev" "development" "kids" "work")) -}}
+printf '  ERROR: setuptype must be basic, light-dev, development, kids, or work (got %s).\n' {{ .setuptype | quote }} >&2
 errors=$((errors + 1))
 {{ end -}}
 {{ if or (not .name) (not .email) -}}

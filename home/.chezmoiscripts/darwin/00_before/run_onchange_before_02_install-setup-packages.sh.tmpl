@@ -19,8 +19,13 @@ mkdir -p "$bin_dir"
 brew update
 brew upgrade
 
-{{ range $setup, $value := .setups }}
-  {{ if $value }}
+{{ $setups := mergeOverwrite (dict "light-dev" .setups.development) .setups -}}
+{{ $order := list "base" "development" "kids" -}}
+{{ if get $setups "light-dev" -}}
+  {{ $order = list "base" "light-dev" "development" "kids" -}}
+{{ end -}}
+{{ range $setup := $order }}
+  {{ if get $setups $setup }}
     {{ $packages := index $.packages $setup "darwin" -}}
     {{ range index $packages "brews" -}}
         brew install {{ . | quote }}

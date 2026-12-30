@@ -57,11 +57,11 @@
 
       {{- if env "CHEZMOI_SETUP_TYPE" -}}
         {{- $setuptype = env "CHEZMOI_SETUP_TYPE" -}}
-        {{- if not (has $setuptype (list "basic" "kids" "development" "work")) -}}
-          {{- fail (printf "CHEZMOI_SETUP_TYPE must be one of basic, kids, development, or work (got %q)" $setuptype) -}}
+        {{- if not (has $setuptype (list "basic" "light-dev" "development" "kids" "work")) -}}
+          {{- fail (printf "CHEZMOI_SETUP_TYPE must be one of basic, light-dev, development, kids, or work (got %q)" $setuptype) -}}
         {{- end -}}
       {{- else -}}
-        {{- $setuptype = promptChoiceOnce . "setuptype" "What type of setup are you choosing " (list "basic" "kids" "development" "work") "basic" -}}
+        {{- $setuptype = promptChoiceOnce . "setuptype" "What type of setup are you choosing " (list "basic" "light-dev" "development" "kids" "work") "basic" -}}
       {{- end -}}
 
       {{- if env "CHEZMOI_USER_TYPE" -}}
@@ -76,7 +76,7 @@
         {{- $superuser = "" -}}
       {{- end -}}
 
-      {{- if eq $setuptype "basic" -}}
+      {{- if or (eq $setuptype "basic") (eq $setuptype "light-dev") -}}
         {{ $development = false }}
         {{ $kids = false }}
         {{ $work = false }}
@@ -204,10 +204,12 @@
 {{- end -}}
 
 
+{{- $lightDev := or $development (eq $setuptype "light-dev") -}}
+
 # GPG machine ID: a stable per-install label, independent of later hostname changes.
 # One physical machine running two OSes needs two IDs, because each OS gets its own subkey.
 {{- $machineID := "" -}}
-{{- if and $development $encryption (not $ephemeral) -}}
+{{- if and $lightDev $encryption (not $ephemeral) -}}
   {{- $currentOS := .chezmoi.os -}}
   {{- $reserved := list "primary" "public" "revocation" -}}
 
@@ -332,6 +334,7 @@ encryption = "age"
     cf_loc = "{{ $cfloc }}"                                           # cfloc
 
     setups.base = {{ true }}                                          # True basically always, the base is setups flag to setup the bare minimum
+    setups.light-dev = {{ $lightDev }}                                 # Shared development tools
     setups.development = {{ $development }}                           # Development tools setups flag
     setups.kids = {{ $kids }}                                         # Kids setups flag
 
