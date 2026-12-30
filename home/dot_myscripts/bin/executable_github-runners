@@ -3,7 +3,8 @@
 #   Linux x64: takes the Linux jobs, in containers. Needs podman or docker.
 #   Mac: takes Mac jobs, directly on the Mac. (Windows has its own script, github-runners.ps1.)
 #
-#   github-runners           set up, update or repair (stops a job that is running here)
+#   github-runners           set up the runners that are missing, and leave the others alone
+#   github-runners update    set all of them up again, to update or repair (stops a job that is running here)
 #   github-runners status    list the runners GitHub knows
 #   github-runners remove    remove this machine's runners (do this before taking the label off a repo)
 set -euo pipefail
@@ -91,6 +92,11 @@ add_linux() { # REPO
   "$ENGINE" exec "$name" ./config.sh $options
 }
 
+# Also starts a container that was stopped. One without .runner was never registered, so it counts as missing.
+installed_linux() {
+  "$ENGINE" start "$LABEL-${1/\//-}" && "$ENGINE" exec "$LABEL-${1/\//-}" test -e .runner
+} >/dev/null 2>&1
+
 delete_linux() { "$ENGINE" rm --force --volumes "$LABEL-${1/\//-}" >/dev/null 2>&1 || true; }
 
 # Start the containers when the machine starts, before anyone logs in.
@@ -123,6 +129,8 @@ add_mac() { # REPO
   (cd "$folder" && ./config.sh $options && ./svc.sh install && ./svc.sh start)
 }
 
+installed_mac() { [[ -e $(mac_folder "$1")/.service ]]; } # written once the service is installed
+
 delete_mac() { # REPO
   local folder
   folder=$(mac_folder "$1")
@@ -132,14 +140,14 @@ delete_mac() { # REPO
 }
 
 finish_mac() {
-  rm -r "$DOWNLOAD"
+  [[ -z ${DOWNLOAD:-} ]] || rm -r "$DOWNLOAD"
   echo "macOS starts these runners when you log in, so turn on automatic login."
 }
 
 ### What was asked for
 
 action=${1:-setup}
-[[ $action =~ ^(setup|status|remove)$ ]] || { sed -n '2,8p' "$0"; exit; }
+[[ $action =~ ^(setup|update|status|remove)$ ]] || { sed -n '2,9p' "$0"; exit; }
 [[ $EUID != 0 ]] || { echo "Run this as yourself, not as root" >&2; exit 1; }
 [[ $SYSTEM == mac || $action == status ]] || choose_engine
 # The first time, GitHub asks for one approval in the browser. gh keeps the sign-in in its own storage.
@@ -148,9 +156,13 @@ list=$(repos)
 [[ $list ]] || { echo "No private repo has the label $LABEL. Add it with: gh label create $LABEL --repo OWNER/REPO" >&2; exit 1; }
 
 case $action in
-  setup)
-    "prepare_$SYSTEM"
-    for repo in $list; do echo "== $repo"; "add_$SYSTEM" "$repo"; done
+  setup | update)
+    todo=""
+    for repo in $list; do
+      if [[ $action == setup ]] && "installed_$SYSTEM" "$repo"; then echo "$repo is already set up"; else todo+="$repo "; fi
+    done
+    if [[ $todo ]]; then "prepare_$SYSTEM"; fi
+    for repo in $todo; do echo "== $repo"; "add_$SYSTEM" "$repo"; done
     "finish_$SYSTEM"
     ;;
   status) for repo in $list; do list_runners "$repo"; done | column -t ;;

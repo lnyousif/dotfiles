@@ -5,10 +5,12 @@ Needs gh, a GitHub account that is an admin of the repos, and a PowerShell windo
 
   powershell -ExecutionPolicy Bypass -File github-runners.ps1
 
-That sets up, updates or repairs (it stops a job that is running here). Add status to list the runners
-GitHub knows, or remove to remove this PC's runners (do this before taking the label off a repo).
+That sets up the runners that are missing, and leaves the others alone. Add one of these words to:
+  update    set all of them up again, to update or repair (stops a job that is running here)
+  status    list the runners GitHub knows
+  remove    remove this PC's runners (do this before taking the label off a repo)
 #>
-param([ValidateSet('setup', 'status', 'remove')][string]$Action = 'setup')
+param([ValidateSet('setup', 'update', 'status', 'remove')][string]$Action = 'setup')
 $ErrorActionPreference = 'Stop'
 
 $Label = 'lamassau-runners-windows'  # on the repos that want such a runner, on the runner, and in the workflows
@@ -59,8 +61,15 @@ if ($LASTEXITCODE) { Invoke-Checked gh auth login --hostname github.com --git-pr
 $repos = @(Get-Repos)
 if (-not $repos) { throw "No private repo has the label $Label. Add it with: gh label create $Label --repo OWNER/REPO" }
 
+if ($Action -eq 'setup') {
+    # .service is written once the Windows service is installed
+    $repos, $done = $repos.Where({ -not (Test-Path "$(Get-Folder $_)\.service") }, 'Split')
+    $done | ForEach-Object { "$_ is already set up" }
+    if (-not $repos) { return }
+}
+
 switch ($Action) {
-    'setup' {
+    { $_ -in 'setup', 'update' } {
         $download = Join-Path $env:TEMP "github-runner-$(Get-Random)"
         Invoke-Checked gh release download --repo actions/runner --pattern 'actions-runner-win-x64-*.zip' --dir $download
         foreach ($repo in $repos) { "== $repo"; Add-Runner $repo (Get-Item "$download\*.zip").FullName }
