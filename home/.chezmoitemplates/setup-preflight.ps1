@@ -15,8 +15,8 @@ Write-Host "    [{{ if $enabled }}x{{ else }} {{ end }}] {{ $name }}"
 
 $errors = 0
 
-{{ if not (has .setuptype (list "basic" "kids" "development" "work")) -}}
-Write-Host "ERROR: setuptype must be basic, kids, development, or work (got {{ .setuptype }})." -ForegroundColor Red
+{{ if not (has .setuptype (list "basic" "light-dev" "development" "kids" "work")) -}}
+Write-Host "ERROR: setuptype must be basic, light-dev, development, kids, or work (got {{ .setuptype }})." -ForegroundColor Red
 $errors++
 {{ end -}}
 {{ if or (not .name) (not .email) -}}

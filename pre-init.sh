@@ -4,7 +4,7 @@ echo "Setting up dotfiles for Laith machines."
 # Set environment variables for chezmoi configuration
 export CHEZMOI_NAME="Laith Yousif"        # User's full name
 export CHEZMOI_EMAIL="Laith@tmobi.link"   # User's email address
-export CHEZMOI_SETUP_TYPE="basic"         # Options: basic, kids, development, work
+export CHEZMOI_SETUP_TYPE="basic"         # Options: basic, light-dev, development, kids, work
 export CHEZMOI_ENCRYPTION=false           # Set to true to enable encryption
 export CHEZMOI_PASS_MANAGER=false         # Set to true to enable password manager
 export CHEZMOI_NETWORK_HUB=false          # Set to true if this is a network hub

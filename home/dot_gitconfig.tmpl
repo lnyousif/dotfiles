@@ -124,7 +124,7 @@
     # Specify the username of the author/committer.
     name = "{{ .name }}"
 {{- $machineID := default "" (get . "machineID") -}}
-{{- $signing := and .setups.development .features.encryption (not .features.codespace) (not .features.ephemeral) (not (empty $machineID)) }}
+{{- $signing := and (or .setups.development (get .setups "light-dev")) .features.encryption (not .features.codespace) (not .features.ephemeral) (not (empty $machineID)) }}
 
 [commit]
     # The per-machine include enables signing only after a successful key import.

@@ -1,0 +1,21 @@
+packages:
+  light-dev:
+    darwin:
+      brews:
+        - python
+        - gh
+        - gnupg
+        - jq
+        - node
+        - pnpm
+        - act
+        - podman-tui
+        - make
+      arm64_brews:
+        - podman
+        - podman-compose
+      casks:
+        - visual-studio-code
+      pips:
+        - commitizen
+        - pre-commit

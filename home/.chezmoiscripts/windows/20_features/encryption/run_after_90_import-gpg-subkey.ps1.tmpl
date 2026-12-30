@@ -1,5 +1,5 @@
 {{- $id := default "" (get . "machineID") -}}
-{{- if and .setups.development .features.encryption (not .features.codespace) (not .features.ephemeral) (not (empty $id)) -}}
+{{- if and (or .setups.development (get .setups "light-dev")) .features.encryption (not .features.codespace) (not .features.ephemeral) (not (empty $id)) -}}
 $ErrorActionPreference = "Stop"
 $script = Join-Path '{{ .chezmoi.sourceDir | replace "'" "''" }}' '../scripts/gpg-machines.ps1'
 & $script setup-machine --machine {{ $id | quote }}

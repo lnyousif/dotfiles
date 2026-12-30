@@ -118,19 +118,26 @@ Add to your project's `.devcontainer/devcontainer.json`:
 - Version Control: Git with useful aliases
 - Security: Age encryption support
 
+**Light Development Setup (`light-dev`)**
+
+- VS Code with core and container extensions
+- GitHub CLI, GPG signing with encryption enabled, jq and Make
+- Python, Node.js, pnpm, Commitizen and pre-commit
+- Podman, Podman TUI and act (Podman and Compose require Apple Silicon on macOS)
+
 **Development Setup**
 
-- Containers: Podman with compose
-- Code Quality: Pre-commit, Commitizen
+Development and work include everything in `light-dev` plus the full toolchain.
+
 - AI Assistants: GitHub Copilot, Gemini CLI
-- Testing: Act (run GitHub Actions locally)
-- IDE: VSCode with curated extensions
+- Kubernetes and homelab tools including Skaffold
+- Additional VS Code extensions
 
 ### ⚙️ Configuration Options
 
 During setup, choose from:
 
-- **Setup Types**: basic, development, kids, work
+- **Setup Types**: basic, light-dev, development, kids, work
 - **Features**: encryption, password manager, network node
 - **Platform Detection**: Automatic for Codespaces/DevContainers
 
@@ -143,7 +150,7 @@ You can pre-configure the installation by setting environment variables:
 ```bash
 export CHEZMOI_NAME="Your Name"
 export CHEZMOI_EMAIL="your@email.com"
-export CHEZMOI_SETUP_TYPE="development"  # basic, kids, development, work
+export CHEZMOI_SETUP_TYPE="development"  # basic, light-dev, development, kids, work
 export CHEZMOI_USER_TYPE="sudo"          # sudo, normal
 export CHEZMOI_ENCRYPTION=false
 export CHEZMOI_PASS_MANAGER=false

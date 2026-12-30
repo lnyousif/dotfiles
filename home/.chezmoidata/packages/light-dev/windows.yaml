@@ -1,0 +1,18 @@
+packages:
+  light-dev:
+    windows:
+      winget:
+        - GitHub.cli
+        - jqlang.jq
+        - GnuPG.Gpg4win
+        - Python.Python.3.12
+        - Microsoft.VisualStudioCode
+        - RedHat.Podman
+        - OpenJS.NodeJS.LTS
+        - pnpm.pnpm
+        - nektos.act
+        - Containers.PodmanTUI
+        - ezwinports.make
+      pips:
+        - "--user -U commitizen"
+        - "--user -U pre-commit"

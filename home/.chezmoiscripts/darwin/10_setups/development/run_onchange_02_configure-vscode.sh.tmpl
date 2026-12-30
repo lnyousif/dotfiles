@@ -9,7 +9,11 @@ if ! command -v code &> /dev/null; then
   exit 0
 fi
 
-{{ range .vscode.extensions.global }}
+{{ $extensions := index .vscode.extensions "light-dev" -}}
+{{ if .setups.development -}}
+  {{ $extensions = concat $extensions .vscode.extensions.global -}}
+{{ end -}}
+{{ range $extensions }}
     code --install-extension {{ . }}
 {{ end -}}
 
