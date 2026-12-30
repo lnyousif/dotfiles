@@ -1,0 +1,16 @@
+# One runner per repo, for example github-runner@owner.repo. Managed by `github-runners`.
+[Unit]
+Description=GitHub runner for %i
+
+[Service]
+Slice=github-runners.slice
+ExecStart=%h/.myscripts/bin/github-runners run %i
+Restart=always
+RestartSec=30
+# Podman puts the container into this service's own control group.
+Delegate=yes
+KillMode=mixed
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

@@ -34,6 +34,9 @@ Repos/local-dev/**
 .chezmoiscripts/darwin/**
 {{ else }}
 .config/Code/**
+.config/github-runners/**
+.config/systemd/**
+.myscripts/bin/github-runners
 {{ end }}
 
 {{ if eq .chezmoi.os "windows" }}

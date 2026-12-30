@@ -43,6 +43,7 @@ repo root
 
 ```
 encryption ──► passman ──► hub, node, cloudflare (+ cfloc), k0shub, k0snode
+runner (needs no secrets: asked on Linux x64 when setups.development is on)
 ```
 
 | Feature    | Env var                      | What it does                                                                          |
@@ -54,6 +55,7 @@ encryption ──► passman ──► hub, node, cloudflare (+ cfloc), k0shub, 
 | k0shub     | `CHEZMOI_K0S_HUB`            | Installs the k0s SSH private key (`~/.ssh/id_ed25519_k0s`)                            |
 | k0snode    | `CHEZMOI_K0S_NODE`           | Adds the k0s public key to `authorized_keys`                                          |
 | cloudflare | `CHEZMOI_NETWORK_CLOUDFLARE` | Deploys the DDNS scripts and their cron jobs (`CHEZMOI_NETWORK_CFLOC` picks the site) |
+| runner     | `CHEZMOI_GITHUB_RUNNER`      | Runs GitHub Actions jobs on this machine (see section 6)                              |
 
 These are detected automatically, never asked:
 
@@ -227,6 +229,35 @@ Edit `home/.chezmoidata/packages/<setup>/<os>.yaml`. Linux keys:
 
 The install script re-runs on the next apply because its rendered content changed.
 
+### Run GitHub Actions jobs on a machine
+
+Works on Linux x64 with the development setup. Before you start:
+
+- Sign in with `gh auth login`, using an account that is admin of the repos.
+- Give the machine a name of its own: `sudo hostnamectl hostname NEW-NAME`.
+
+| When                                | Run                                     |
+| ----------------------------------- | --------------------------------------- |
+| First time, as part of the dotfiles | `chezmoi update --init`, answer `true`  |
+| First time, without the dotfiles question | `github-runners setup`            |
+| Update, or repair after two weeks offline | `github-runners setup`            |
+| See what is running                 | `github-runners status`                 |
+| Send jobs to these machines, or back to GitHub | `github-runners mode local` or `hosted` |
+| Clear a machine you no longer have  | `github-runners forget NAME`            |
+| Stop using this machine             | `github-runners uninstall`              |
+
+How it works:
+
+- **Which repos:** private repos with the label `lamassau-runners`. To add one, create the
+  label in the repo and run `github-runners setup` again. Public repos are never served,
+  because anyone could run code on your machine through a pull request.
+- **One runner per repo:** GitHub shares runners only inside an organization. Each one is a
+  user service, `github-runner@OWNER.REPO`, that starts at boot.
+- **In a container:** jobs run in Ubuntu, like on GitHub, and can't see your home folder.
+  The image is in `~/.config/github-runners/Containerfile`. Add missing tools there.
+- **No saved token:** setup asks GitHub for one-hour tokens through your `gh` sign-in.
+- **Limits:** `github-runners.slice` slows the runners down before the machine runs out of memory.
+
 ## 7. Troubleshooting
 
 | Symptom                                      | Cause / fix                                                                                                                                                                                                                                                                            |
@@ -236,4 +267,5 @@ The install script re-runs on the next apply because its rendered content change
 | A setting in `~/.gitconfig` disappears       | Something ran `git config --global`. That file is managed by `dot_gitconfig.tmpl`; put the setting there, or in `~/.gitconfig_local` (unmanaged, already included)                                                                                                                     |
 | Command not found right after install        | The installing shell can't pick up new PATH entries: run `exec $SHELL` or open a new terminal. If it's still missing, check `echo $PATH` contains `~/.local/bin` and that `~/.config/shell/env.sh` exists (`chezmoi apply`)                                                            |
 | Changed a script but it didn't run           | `run_once_` scripts don't re-run; `chezmoi state delete-bucket --bucket=scriptState` resets them                                                                                                                                                                                       |
+| A GitHub job waits for a runner forever      | Run `github-runners status`. If nothing is online, run `github-runners setup` on a machine, or `github-runners mode hosted` to use GitHub's. For one service: `journalctl --user --unit github-runner@OWNER.REPO` |
 | See what would change                        | `chezmoi diff`, or `chezmoi execute-template < file.tmpl` to render one template                                                                                                                                                                                                       |

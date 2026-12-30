@@ -131,7 +131,7 @@ Add to your project's `.devcontainer/devcontainer.json`:
 During setup, choose from:
 
 - **Setup Types**: basic, development, kids, work
-- **Features**: encryption, password manager, network node
+- **Features**: encryption, password manager, network node, GitHub Actions runner
 - **Platform Detection**: Automatic for Codespaces/DevContainers
 
 See the Environment Variables section below for pre-configuration options.
@@ -153,6 +153,7 @@ export CHEZMOI_NETWORK_CLOUDFLARE=false
 export CHEZMOI_NETWORK_CFLOC=""          # Cloudflare site: sd, ag, rm, bk
 export CHEZMOI_K0S_HUB=false
 export CHEZMOI_K0S_NODE=false
+export CHEZMOI_GITHUB_RUNNER=false       # Linux x64 development machines only
 
 # Secrets (only needed with encryption / password manager)
 export AGE_PASSPHRASE='…'                # decrypts home/key.txt.age
@@ -258,6 +259,11 @@ Functions (`_functions`, `_extra`): `cb <file>` copies a file to the clipboard,
 - GPG enrollment preserves previously registered machine subkeys in `public.asc`
 - GPG import auto-recovers from stale keybox lock/SQL errors and retries once
 - Machine-specific settings go in `~/.gitconfig_local` (included, not managed)
+
+### GitHub Actions Runners
+
+`github-runners setup` lets a Linux x64 machine run the jobs of our private repos, in
+containers. See [GUIDE.md](GUIDE.md#run-github-actions-jobs-on-a-machine).
 
 ### Starship Prompt
 
