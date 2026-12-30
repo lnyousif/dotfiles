@@ -172,6 +172,7 @@ changing the selected profile.
 
 Set `CHEZMOI_GITHUB_RUNNERS=true` for one `chezmoi init --apply` or `chezmoi update` to also install `gh`,
 sign in to GitHub and set up this machine's Actions runners. It is off by default and not remembered.
+Runners that are already set up are left alone; `github-runners update` sets them up again.
 
 ## Common Tasks
 
