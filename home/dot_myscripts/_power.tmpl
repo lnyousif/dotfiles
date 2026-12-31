@@ -1,0 +1,114 @@
+{{ if eq .chezmoi.os "linux" -}}
+# Controls systemd sleep and hibernation. Use mysleep status, off or on.
+function mysleep() {
+    local targets=(sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target)
+    if ! command -v systemctl >/dev/null 2>&1; then
+        echo "mysleep requires systemd." >&2
+        return 1
+    fi
+    case "${1:-status}" in
+        off) sudo systemctl mask "${targets[@]}" || return ;;
+        on) sudo systemctl unmask "${targets[@]}" || return ;;
+        status) ;;
+        *) echo "Usage: mysleep [status|off|on]" >&2; return 2 ;;
+    esac
+    local target state blocked=0 unknown=0 shared_mask=false
+    for target in "${targets[@]}"; do
+        state=$(systemctl show --property=LoadState --value "$target") || state=unknown
+        case "$state" in
+            masked)
+                blocked=$((blocked + 1))
+                if [ "$target" = sleep.target ]; then shared_mask=true; fi
+                ;;
+            loaded) ;;
+            *) unknown=1 ;;
+        esac
+        printf '%-32s %s\n' "$target" "$state"
+    done
+
+    if [ "$shared_mask" = true ] || [ "$blocked" -eq "$((${#targets[@]} - 1))" ]; then
+        echo "Sleep is OFF. systemd cannot suspend or hibernate this computer. The screen can still turn off."
+    elif [ "$unknown" -ne 0 ]; then
+        echo "Sleep status is unknown. Could not verify all sleep targets." >&2
+        return 1
+    elif [ "$blocked" -gt 0 ]; then
+        echo "Sleep is partially blocked. This computer may still sleep. Run 'mysleep off' to block all modes."
+    else
+        echo "Sleep is allowed. Whether this computer sleeps automatically depends on your power settings."
+    fi
+}
+
+# Controls Mac mini startup after power loss. Use mypower status, on or off.
+function mypower() {
+    local action=${1:-status} unit=macmini-power-recovery.service
+    local address={{ .macmini.address }} pci=/sys/bus/pci/devices/{{ .macmini.address }}
+    local value current boot
+    local selector=(-s "$address" -d {{ .macmini.vendor }}:{{ .macmini.device }})
+    case "$#:$action" in
+        0:status|1:on|1:off|1:status) ;;
+        *) echo "Usage: mypower [status|on|off]" >&2; return 2 ;;
+    esac
+    if ! grep -Fxq '{{ .macmini.model }}' /sys/class/dmi/id/product_name ||
+       ! grep -Fxq '0x{{ .macmini.vendor }}' "$pci/vendor" ||
+       ! grep -Fxq '0x{{ .macmini.device }}' "$pci/device"; then
+        echo "Unsupported hardware. Requires {{ .macmini.model }} with Intel {{ .macmini.vendor }}:{{ .macmini.device }} at $address." >&2
+        return 1
+    fi
+    if [ ! -x /usr/bin/setpci ] || ! command -v systemctl >/dev/null; then
+        echo "mypower requires pciutils and systemd." >&2
+        return 1
+    fi
+
+    # AFTERG3_EN is active low. Reject inaccessible PCI reads before writing.
+    value=$(sudo /usr/bin/setpci "${selector[@]}" a4.b) || return 1
+    case "$value" in
+        [fF][fF]) echo "Cannot read power recovery register (ff)." >&2; return 1 ;;
+        [[:xdigit:]][[:xdigit:]]) ;;
+        *) echo "Invalid power recovery register value." >&2; return 1 ;;
+    esac
+    case "$action" in
+        on)
+            sudo install -m 0644 -o root -g root "$HOME/.myscripts/$unit" "/etc/systemd/system/$unit" || return 1
+            sudo systemctl daemon-reload || return 1
+            sudo systemctl enable "$unit" || return 1
+            sudo systemctl restart "$unit" || return 1
+            ;;
+        off)
+            if [ -e "/etc/systemd/system/$unit" ]; then
+                sudo systemctl disable --now "$unit" || return 1
+            fi
+            sudo /usr/bin/setpci "${selector[@]}" a4.b=01:01 || return 1
+            ;;
+    esac
+    if [ "$action" != status ]; then
+        value=$(sudo /usr/bin/setpci "${selector[@]}" a4.b) || return 1
+    fi
+    case "$value" in
+        [[:xdigit:]][02468aAcCeE])
+            current=on
+            echo "Power recovery is ON. The Mac mini should start when power returns after an outage."
+            ;;
+        [fF][fF]) echo "Cannot verify power recovery (ff)." >&2; return 1 ;;
+        [[:xdigit:]][13579bBdDfF])
+            current=off
+            echo "Power recovery is OFF. Expect to press the power button after an outage."
+            ;;
+        *) echo "Could not verify power recovery." >&2; return 1 ;;
+    esac
+    boot=$(systemctl is-enabled "$unit" 2>/dev/null) || :
+    case "$boot" in
+        enabled) echo "Boot service is enabled. It will request power recovery ON at each boot." ;;
+        disabled|not-found|masked) echo "Boot service is not enabled. Power recovery is not enforced at boot." ;;
+        *) echo "Could not verify the boot service." >&2; return 1 ;;
+    esac
+    if { [ "$action" = on ] && [ "$boot" != enabled ]; } ||
+       { [ "$action" = off ] && [ "$boot" = enabled ]; }; then
+        echo "The boot service did not reach the requested state." >&2
+        return 1
+    fi
+    if [ "$action" != status ] && [ "$current" != "$action" ]; then
+        echo "The requested hardware setting did not take effect." >&2
+        return 1
+    fi
+}
+{{ end -}}

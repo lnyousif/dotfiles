@@ -1,0 +1,5 @@
+[macmini]
+model = "Macmini7,1"
+address = "0000:00:1f.0"
+vendor = "8086"
+device = "9c43"

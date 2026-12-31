@@ -1,0 +1,16 @@
+{{ if eq .chezmoi.os "linux" -}}
+[Unit]
+Description=Start the Mac mini when power returns after an outage
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/grep -Fxq {{ .macmini.model }} /sys/class/dmi/id/product_name
+ExecCondition=/usr/bin/grep -Fxq 0x{{ .macmini.vendor }} /sys/bus/pci/devices/{{ .macmini.address }}/vendor
+ExecCondition=/usr/bin/grep -Fxq 0x{{ .macmini.device }} /sys/bus/pci/devices/{{ .macmini.address }}/device
+ExecStartPre=/bin/sh -ec 'v=$$(/usr/bin/setpci -s {{ .macmini.address }} -d {{ .macmini.vendor }}:{{ .macmini.device }} a4.b); test -n "$$v" && test "$$v" != ff'
+ExecStart=/usr/bin/setpci -s {{ .macmini.address }} -d {{ .macmini.vendor }}:{{ .macmini.device }} a4.b=00:01
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+{{ end -}}
