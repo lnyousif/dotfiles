@@ -13,15 +13,16 @@ if [[ ! -r "$script" ]]; then
 elif ! bash "$script" setup-machine --machine "$machine"; then
     echo "Warning: GPG setup failed for $machine" >&2
 {{ if not (hasKey .gpgSigning.machines $id) -}}
+{{ $destDir := get .chezmoi "destDir" | default .chezmoi.homeDir | toString -}}
 else
     # Reload the registry written after this apply loaded its template data.
-    target={{ joinPath .chezmoi.destDir ".config/git/signing/gitconfig" | quote }}
+    target={{ joinPath $destDir ".config/git/signing/gitconfig" | quote }}
     mkdir -p "$(dirname "$target")"
     rendered="$(mktemp "$target.XXXXXX")"
     trap 'rm -f -- "$rendered"' EXIT
     {{ .chezmoi.executable | quote }} cat \
         {{ if .chezmoi.configFile }}--config {{ .chezmoi.configFile | quote }} {{ end -}}
-        --source {{ .chezmoi.workingTree | quote }} --destination {{ .chezmoi.destDir | quote }} \
+        --source {{ .chezmoi.workingTree | quote }} --destination {{ $destDir | quote }} \
         "$target" > "$rendered"
     if [[ ! -s "$rendered" ]]; then
         echo "Error: No Git signing config rendered for $machine" >&2

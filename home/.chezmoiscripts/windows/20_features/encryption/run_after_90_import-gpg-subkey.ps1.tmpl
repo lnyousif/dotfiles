@@ -5,13 +5,14 @@ $script = Join-Path '{{ .chezmoi.sourceDir | replace "'" "''" }}' '../scripts/gp
 & $script setup-machine --machine {{ $id | quote }}
 if ($LASTEXITCODE -ne 0) { throw "GPG subkey import failed" }
 {{ if not (hasKey .gpgSigning.machines $id) -}}
+{{ $destDir := get .chezmoi "destDir" | default .chezmoi.homeDir | toString -}}
 # Reload the registry written after this apply loaded its template data.
-$target = Join-Path '{{ .chezmoi.destDir | replace "'" "''" }}' '.config/git/signing/gitconfig'
+$target = Join-Path '{{ $destDir | replace "'" "''" }}' '.config/git/signing/gitconfig'
 $catArgs = @(
     'cat'
     {{ if .chezmoi.configFile }}'--config', '{{ .chezmoi.configFile | replace "'" "''" }}'{{ end }}
     '--source', '{{ .chezmoi.workingTree | replace "'" "''" }}'
-    '--destination', '{{ .chezmoi.destDir | replace "'" "''" }}'
+    '--destination', '{{ $destDir | replace "'" "''" }}'
     $target
 )
 $lines = & '{{ .chezmoi.executable | replace "'" "''" }}' @catArgs

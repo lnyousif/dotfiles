@@ -347,11 +347,12 @@ encryption = "age"
 
 # Define KeepassXC settings
 [keepassxc]
+    {{- $destDir := get .chezmoi "destDir" | default .chezmoi.homeDir | toString }}
     {{- if eq .chezmoi.os "windows" }}
     command = {{ joinPath .chezmoi.sourceDir "dot_myscripts/bin/my_chezmoi_keepassxc.cmd" | quote }}
     {{- else }}
     command = {{ joinPath .chezmoi.sourceDir "dot_myscripts/bin/executable_my_chezmoi_keepassxc.sh" | quote }}
     {{- end }}
-    database = {{ joinPath .chezmoi.destDir ".keepassxc/chezmoi.kdbx" | quote }}          # KeepassXC database path
-    args = ["-k", {{ joinPath .chezmoi.destDir ".keepassxc/keypass.keyx" | quote }}]      # KeepassXC arguments
+    database = {{ joinPath $destDir ".keepassxc/chezmoi.kdbx" | quote }}          # KeepassXC database path
+    args = ["-k", {{ joinPath $destDir ".keepassxc/keypass.keyx" | quote }}]      # KeepassXC arguments
     prompt = false
