@@ -4,6 +4,7 @@
 #   Mac: takes Mac jobs, directly on the Mac. (Windows has its own script, github-runners.ps1.)
 #
 #   github-runners           set up the runners that are missing, and leave the others alone
+#                            on Linux, this also removes runners that were set up here another way for the same repos
 #   github-runners update    set all of them up again, to update or repair (stops a job that is running here)
 #   github-runners status    list the runners GitHub knows
 #   github-runners remove    remove this machine's runners (do this before taking the label off a repo)
@@ -107,6 +108,78 @@ finish_linux() {
   loginctl enable-linger "$USER"
 }
 
+### Linux: runners that were set up here another way
+
+setting() { sed -n "s|.*\"$1\": *\"\([^\"]*\)\".*|\1|p"; } # NAME, reads the settings that a runner keeps in .runner
+
+# Prints "--user NAME" or "--system NAME" if a runner's service started this process. systemd gives each start of
+# a service an id, and everything it starts inherits that.
+service_of() { # PID
+  local id scope unit
+  id=$(tr '\0' '\n' <"/proc/$1/environ" | sed -n 's/^INVOCATION_ID=//p')
+  [[ $id ]] || return 0
+  for scope in --user --system; do
+    unit=$(systemctl "$scope" show --property Id,InvocationID '*.service' |
+      awk -v id="$id" 'BEGIN { RS = ""; FS = "[=\n]" } index($0, "InvocationID=" id) { print $1 == "Id" ? $2 : $4 }')
+    # Skip a service that only opened the terminal in which someone started the runner
+    if [[ $unit ]] && systemctl "$scope" cat "$unit" | grep -qiE 'runner|github'; then echo "$scope $unit"; fi
+  done
+}
+
+# Removes the runner behind this process if it serves one of our repos and isn't one of ours.
+remove_old_runner() { # PID of a runner
+  local pid=$1 folder container name="" settings repo runner scope unit entry systemctl=(systemctl --user)
+  folder=$(tr '\0' '\n' 2>/dev/null <"/proc/$pid/cmdline" | sed -n '1s|/bin[^/]*/Runner.Listener$||p') || return 0
+  container=$(grep -oE '[0-9a-f]{64}' "/proc/$pid/cgroup" | head -1) || true
+  if [[ $container ]]; then
+    name=$("$ENGINE" inspect --format '{{.Name}}' "$container" 2>/dev/null) || true
+    name=${name#/}
+    [[ $name != "$LABEL"-* ]] || return 0 # one of ours
+    settings=$("$ENGINE" exec "$container" cat "$folder/.runner" 2>/dev/null) || true
+  else
+    settings=$(cat "$folder/.runner" 2>/dev/null) || true
+  fi
+  repo=$(setting gitHubUrl <<<"$settings")
+  repo=$(grep -ixF "${repo#https://github.com/}" <<<"$list") || true
+  runner=$(setting agentName <<<"$settings")
+  if [[ -z $repo || -z $runner ]]; then
+    echo "Left alone: a runner that isn't known here. To see it, run: systemctl status $pid"
+    return
+  fi
+
+  # Podman starts a container through a process of its own, conmon
+  if [[ $container && $ENGINE == podman ]]; then pid=$(podman inspect --format '{{.State.ConmonPid}}' "$container"); fi
+  read -r scope unit <<<"$(service_of "$pid")" || true
+  if [[ $scope == --system ]]; then
+    systemctl=(sudo systemctl)
+    sudo -v || { echo "Left alone: $runner for $repo. It is a system service, so run github-runners in a terminal, for sudo."; return; }
+  fi
+
+  # Without its entry on GitHub it gets no more jobs. A busy one is left to finish.
+  entry=$(gh api "repos/$repo/actions/runners?per_page=100" --jq ".runners[] | select(.name == \"$runner\") | \"\(.id) \(.busy)\"")
+  if [[ $entry == *true ]]; then
+    echo "Left alone for now: $runner for $repo is running a job. Run github-runners again later."
+    return
+  fi
+  [[ -z $entry || $runner == "$MACHINE" ]] || gh api -X DELETE "repos/$repo/actions/runners/${entry% *}"
+
+  if [[ $unit ]]; then
+    "${systemctl[@]}" stop "$unit"
+    if [[ $("${systemctl[@]}" show --property UnitFileState --value "$unit") == generated ]]; then
+      "${systemctl[@]}" mask "$unit" # Podman makes this service at every start, so it can't be disabled
+    else
+      "${systemctl[@]}" disable "$unit"
+    fi
+  fi
+  if [[ $container ]]; then
+    "$ENGINE" rm --force "$container" >/dev/null 2>&1 || true
+  else
+    kill "$pid" 2>/dev/null || true
+    [[ $folder == "$HOME" ]] || rm -rf "$folder" || echo "Some files are left in $folder"
+  fi
+  echo "Removed the old runner $runner for $repo (${name:-$folder}, ${unit:-no service})"
+}
+
 ### Mac: GitHub's own runner, one folder and one service per repo
 
 mac_folder() { echo "$HOME/.github-runners/${1/\//-}"; }
@@ -147,16 +220,22 @@ finish_mac() {
 ### What was asked for
 
 action=${1:-setup}
-[[ $action =~ ^(setup|update|status|remove)$ ]] || { sed -n '2,9p' "$0"; exit; }
+[[ $action =~ ^(setup|update|status|remove)$ ]] || { sed -n '2,10p' "$0"; exit; }
 [[ $EUID != 0 ]] || { echo "Run this as yourself, not as root" >&2; exit 1; }
 [[ $SYSTEM == mac || $action == status ]] || choose_engine
 # The first time, GitHub asks for one approval in the browser. gh keeps the sign-in in its own storage.
-gh auth token >/dev/null 2>&1 || gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --web
+if ! gh auth token >/dev/null 2>&1; then
+  [[ -t 0 ]] || { echo "Not signed in to GitHub. Run this once in a terminal: gh auth login" >&2; exit 1; }
+  gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --web
+fi
 list=$(repos)
 [[ $list ]] || { echo "No private repo has the label $LABEL. Add it with: gh label create $LABEL --repo OWNER/REPO" >&2; exit 1; }
 
 case $action in
   setup | update)
+    if [[ $SYSTEM == linux ]]; then
+      for pid in $(pgrep -x Runner.Listener); do remove_old_runner "$pid"; done
+    fi
     todo=""
     for repo in $list; do
       if [[ $action == setup ]] && "installed_$SYSTEM" "$repo"; then echo "$repo is already set up"; else todo+="$repo "; fi
