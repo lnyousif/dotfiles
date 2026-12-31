@@ -44,6 +44,45 @@ function mypath() {
     printf '%s\n' "$PATH" | tr ':' '\n'
 }
 
+# Controls systemd sleep and hibernation. Use mysleep status, off or on.
+function mysleep() {
+    local targets=(sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target)
+    if ! command -v systemctl >/dev/null 2>&1; then
+        echo "mysleep requires systemd." >&2
+        return 1
+    fi
+    case "${1:-status}" in
+        off) sudo systemctl mask "${targets[@]}" || return ;;
+        on) sudo systemctl unmask "${targets[@]}" || return ;;
+        status) ;;
+        *) echo "Usage: mysleep [status|off|on]" >&2; return 2 ;;
+    esac
+    local target state blocked=0 unknown=0 shared_mask=false
+    for target in "${targets[@]}"; do
+        state=$(systemctl show --property=LoadState --value "$target") || state=unknown
+        case "$state" in
+            masked)
+                blocked=$((blocked + 1))
+                if [ "$target" = sleep.target ]; then shared_mask=true; fi
+                ;;
+            loaded) ;;
+            *) unknown=1 ;;
+        esac
+        printf '%-32s %s\n' "$target" "$state"
+    done
+
+    if [ "$shared_mask" = true ] || [ "$blocked" -eq "$((${#targets[@]} - 1))" ]; then
+        echo "Sleep is OFF. systemd cannot suspend or hibernate this computer. The screen can still turn off."
+    elif [ "$unknown" -ne 0 ]; then
+        echo "Sleep status is unknown. Could not verify all sleep targets." >&2
+        return 1
+    elif [ "$blocked" -gt 0 ]; then
+        echo "Sleep is partially blocked. This computer may still sleep. Run 'mysleep off' to block all modes."
+    else
+        echo "Sleep is allowed. Whether this computer sleeps automatically depends on your power settings."
+    fi
+}
+
 # Shows the configured Git signing key and registered machines.
 function mygpg() {
     local signing_key
